@@ -1,5 +1,6 @@
 #include "DataExpression.h"
 #include "../../Include/RmlUi/Core/DataModelHandle.h"
+#include "../../Include/RmlUi/Core/Element.h"
 #include "../../Include/RmlUi/Core/Event.h"
 #include "../../Include/RmlUi/Core/Profiling.h"
 #include "../../Include/RmlUi/Core/Variant.h"
@@ -1129,6 +1130,15 @@ bool DataExpression::Parse(const DataExpressionInterface& expression_interface, 
 
 	program = parser.ReleaseProgram();
 	addresses = parser.ReleaseAddresses();
+	has_event_callback = false;
+	for (const InstructionData& instruction : program)
+	{
+		if (instruction.instruction == Instruction::EventFnc)
+		{
+			has_event_callback = true;
+			break;
+		}
+	}
 
 	return true;
 }
@@ -1136,6 +1146,23 @@ bool DataExpression::Parse(const DataExpressionInterface& expression_interface, 
 bool DataExpression::Run(const DataExpressionInterface& expression_interface, Variant& out_value)
 {
 	RMLUI_ZoneScopedN("DataExpression::Run");
+	if (has_event_callback)
+	{
+		// Event callbacks may destroy the owning element, document, data controller (and thus this DataExpression),
+		// or even the data model mid-execution. Snapshot program state and track object lifetimes safely.
+		const Program local_program = program;
+		const AddressList local_addresses = addresses;
+		DataExpressionInterface local_interface = expression_interface;
+		local_interface.EnableLifetimeTracking();
+		DataInterpreter interpreter(local_program, local_addresses, std::move(local_interface));
+
+		if (!interpreter.Run())
+			return false;
+
+		out_value = interpreter.Result();
+		return true;
+	}
+
 	DataInterpreter interpreter(program, addresses, expression_interface);
 
 	if (!interpreter.Run())
@@ -1161,12 +1188,30 @@ DataExpressionInterface::DataExpressionInterface(DataModel* data_model, Element*
 	data_model(data_model), element(element), event(event)
 {}
 
+void DataExpressionInterface::EnableLifetimeTracking()
+{
+	track_lifetime = true;
+	observed_data_model = data_model ? data_model->GetObserverPtr() : nullptr;
+	observed_element = element ? element->GetObserverPtr() : nullptr;
+}
+
+DataModel* DataExpressionInterface::GetDataModel() const
+{
+	return track_lifetime ? observed_data_model.get() : data_model;
+}
+
+Element* DataExpressionInterface::GetElement() const
+{
+	return track_lifetime ? observed_element.get() : element;
+}
+
 DataAddress DataExpressionInterface::ParseAddress(const String& address_str) const
 {
 	if (address_str.size() >= 4 && address_str[0] == 'e' && address_str[1] == 'v' && address_str[2] == '.')
 		return DataAddress{DataAddressEntry("ev"), DataAddressEntry(address_str.substr(3))};
 
-	return data_model ? data_model->ResolveAddress(address_str, element) : DataAddress();
+	DataModel* model = GetDataModel();
+	return model ? model->ResolveAddress(address_str, GetElement()) : DataAddress();
 }
 Variant DataExpressionInterface::GetValue(const DataAddress& address) const
 {
@@ -1178,9 +1223,9 @@ Variant DataExpressionInterface::GetValue(const DataAddress& address) const
 		if (it != parameters.end())
 			result = it->second;
 	}
-	else if (data_model)
+	else if (DataModel* model = GetDataModel())
 	{
-		data_model->GetVariableInto(address, result);
+		model->GetVariableInto(address, result);
 	}
 	return result;
 }
@@ -1188,32 +1233,35 @@ Variant DataExpressionInterface::GetValue(const DataAddress& address) const
 bool DataExpressionInterface::SetValue(const DataAddress& address, const Variant& value) const
 {
 	bool result = false;
-	if (data_model && !address.empty())
+	DataModel* model = GetDataModel();
+	if (model && !address.empty())
 	{
-		if (DataVariable variable = data_model->GetVariable(address))
+		if (DataVariable variable = model->GetVariable(address))
 			result = variable.Set(value);
 
 		if (result)
-			data_model->DirtyVariable(address.front().name);
+			model->DirtyVariable(address.front().name);
 	}
 	return result;
 }
 
 bool DataExpressionInterface::CallTransform(const String& name, const VariantList& arguments, Variant& out_result)
 {
-	return data_model ? data_model->CallTransform(name, arguments, out_result) : false;
+	DataModel* model = GetDataModel();
+	return model ? model->CallTransform(name, arguments, out_result) : false;
 }
 
 bool DataExpressionInterface::EventCallback(const String& name, const VariantList& arguments)
 {
-	if (!data_model || !event)
+	DataModel* model = GetDataModel();
+	if (!model || !event)
 		return false;
 
-	const DataEventFunc* func = data_model->GetEventCallback(name);
+	const DataEventFunc* func = model->GetEventCallback(name);
 	if (!func || !*func)
 		return false;
 
-	DataModelHandle handle(data_model);
+	DataModelHandle handle(model);
 	func->operator()(handle, *event, arguments);
 	return true;
 }

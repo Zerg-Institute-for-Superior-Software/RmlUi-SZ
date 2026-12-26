@@ -988,3 +988,104 @@ TEST_CASE("data_binding.data-value")
 	document->Close();
 	TestsShell::ShutdownShell();
 }
+
+TEST_CASE("data_binding.event_callback_destroys_element_and_document")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	Rml::DataModelConstructor constructor = context->CreateDataModel("destroy_test");
+	REQUIRE(constructor);
+
+	int counter = 0;
+	bool callback_invoked = false;
+	ElementDocument* document = nullptr;
+
+	constructor.Bind("counter", &counter);
+	constructor.BindEventCallback("remove_self", [&](DataModelHandle /*handle*/, Event& event, const VariantList& /*arguments*/) {
+		callback_invoked = true;
+		Element* target = event.GetTargetElement();
+		REQUIRE(target);
+		Element* parent = target->GetParentNode();
+		REQUIRE(parent);
+		parent->RemoveChild(target);
+	});
+	constructor.BindEventCallback("close_doc", [&](DataModelHandle /*handle*/, Event& /*event*/, const VariantList& /*arguments*/) {
+		callback_invoked = true;
+		REQUIRE(document);
+		document->Close();
+		context->Update();
+		document = nullptr;
+	});
+	constructor.BindEventCallback("close_and_remove_model", [&](DataModelHandle /*handle*/, Event& /*event*/, const VariantList& /*arguments*/) {
+		callback_invoked = true;
+		REQUIRE(document);
+		document->Close();
+		context->Update();
+		document = nullptr;
+		context->RemoveDataModel("destroy_test");
+	});
+
+	static const String document_rml = R"RML(
+<rml>
+<head>
+	<title>Destroy Test</title>
+	<style>
+		body { font-family: LatoLatin; }
+	</style>
+</head>
+<body data-model="destroy_test">
+	<button id="remove_only" data-event-click="remove_self()">Remove</button>
+	<button id="remove_and_assign" data-event-click="remove_self(); counter = counter + 1">Remove and assign</button>
+	<button id="close_doc" data-event-click="close_doc()">Close</button>
+	<button id="close_and_remove_model" data-event-click="close_and_remove_model()">Close and remove model</button>
+</body>
+</rml>
+)RML";
+
+	document = context->LoadDocumentFromMemory(document_rml);
+	REQUIRE(document);
+	document->Show();
+	context->Update();
+
+	SUBCASE("remove_element_in_callback")
+	{
+		Element* btn = document->GetElementById("remove_only");
+		REQUIRE(btn);
+		btn->DispatchEvent(EventId::Click, Dictionary());
+		CHECK(callback_invoked);
+		CHECK(document->GetElementById("remove_only") == nullptr);
+	}
+
+	SUBCASE("remove_element_then_continue_expression")
+	{
+		Element* btn = document->GetElementById("remove_and_assign");
+		REQUIRE(btn);
+		btn->DispatchEvent(EventId::Click, Dictionary());
+		CHECK(callback_invoked);
+		CHECK(counter == 1);
+		CHECK(document->GetElementById("remove_and_assign") == nullptr);
+	}
+
+	SUBCASE("close_document_in_callback")
+	{
+		Element* btn = document->GetElementById("close_doc");
+		REQUIRE(btn);
+		btn->DispatchEvent(EventId::Click, Dictionary());
+		CHECK(callback_invoked);
+		CHECK(document == nullptr);
+	}
+
+	SUBCASE("close_document_and_remove_model_in_callback")
+	{
+		Element* btn = document->GetElementById("close_and_remove_model");
+		REQUIRE(btn);
+		btn->DispatchEvent(EventId::Click, Dictionary());
+		CHECK(callback_invoked);
+		CHECK(document == nullptr);
+	}
+
+	if (document)
+		document->Close();
+	TestsShell::ShutdownShell();
+}

@@ -2,6 +2,7 @@
 
 #include "../../Include/RmlUi/Core/DataTypes.h"
 #include "../../Include/RmlUi/Core/Header.h"
+#include "../../Include/RmlUi/Core/ObserverPtr.h"
 #include "../../Include/RmlUi/Core/Types.h"
 
 namespace Rml {
@@ -17,6 +18,8 @@ public:
 	DataExpressionInterface() = default;
 	DataExpressionInterface(DataModel* data_model, Element* element, Event* event = nullptr);
 
+	void EnableLifetimeTracking();
+
 	DataAddress ParseAddress(const String& address_str) const;
 	Variant GetValue(const DataAddress& address) const;
 	bool SetValue(const DataAddress& address, const Variant& value) const;
@@ -24,9 +27,15 @@ public:
 	bool EventCallback(const String& name, const VariantList& arguments);
 
 private:
+	DataModel* GetDataModel() const;
+	Element* GetElement() const;
+
 	DataModel* data_model = nullptr;
 	Element* element = nullptr;
 	Event* event = nullptr;
+	ObserverPtr<DataModel> observed_data_model;
+	ObserverPtr<Element> observed_element;
+	bool track_lifetime = false;
 };
 
 class DataExpression {
@@ -46,6 +55,7 @@ private:
 
 	Program program;
 	AddressList addresses;
+	bool has_event_callback = false;
 };
 
 } // namespace Rml

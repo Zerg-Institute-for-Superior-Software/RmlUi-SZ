@@ -3,6 +3,7 @@
 #include "../../Include/RmlUi/Core/DataModelHandle.h"
 #include "../../Include/RmlUi/Core/DataTypes.h"
 #include "../../Include/RmlUi/Core/Header.h"
+#include "../../Include/RmlUi/Core/ObserverPtr.h"
 #include "../../Include/RmlUi/Core/Traits.h"
 #include "../../Include/RmlUi/Core/Types.h"
 
@@ -14,7 +15,7 @@ class DataVariable;
 class Element;
 class FuncDefinition;
 
-class DataModel : NonCopyMoveable {
+class DataModel : public EnableObserverPtr<DataModel>, NonCopyMoveable {
 public:
 	DataModel(DataTypeRegister* data_type_register = nullptr, bool allow_missing_variables = false);
 	~DataModel();

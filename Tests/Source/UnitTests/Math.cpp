@@ -4,6 +4,16 @@
 
 using namespace Rml;
 
+TEST_CASE("Colour.ToPremultiplied")
+{
+	CHECK(Colourb(100, 150, 200, 127).ToPremultiplied() == ColourbPremultiplied(50, 75, 100, 127));
+	CHECK(Colourb(100, 150, 200, 128).ToPremultiplied(0.5f) == ColourbPremultiplied(25, 38, 50, 64));
+	// Preserves the premultiplied invariant (rgb <= alpha) across half-opacity rounding boundaries.
+	CHECK(Colourb(255, 255, 255, 255).ToPremultiplied(0.5f) == ColourbPremultiplied(128, 128, 128, 128));
+	CHECK(Colourb(255, 255, 255, 255).ToPremultiplied(1.0f) == ColourbPremultiplied(255, 255, 255, 255));
+	CHECK(Colourb(255, 255, 255, 255).ToPremultiplied(0.0f) == ColourbPremultiplied(0, 0, 0, 0));
+}
+
 TEST_CASE("Math.RoundedLerp")
 {
 	const ColourbPremultiplied c0(0, 0, 0, 255);

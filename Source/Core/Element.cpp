@@ -1755,16 +1755,74 @@ void Element::OnAttributeChange(const ElementAttributes& changed_attributes)
 				StyleSheetParser parser;
 				parser.ParseProperties(properties, value.GetReference<String>());
 
-				for (const auto& name_value : properties.GetProperties())
-					meta->style.SetProperty(name_value.first, name_value.second);
+				// A new style attribute replaces the previous one. Only properties set by the previous attribute
+				// are removed; properties set through the style API are preserved.
+				if (StyleAttributeProperties* prev = meta->style_attribute_properties.get())
+				{
+					for (const PropertyId id : prev->property_ids)
+						if (!properties.GetProperty(id))
+							meta->style.RemoveProperty(id);
+					for (const String& name : prev->custom_properties)
+						if (properties.GetCustomProperties().count(name) == 0)
+							meta->style.RemoveCustomProperty(name);
+					for (const ShorthandId id : prev->var_shorthands)
+						if (!properties.GetVarShorthand(id))
+							meta->style.RemoveVarShorthand(id);
+					prev->property_ids.Clear();
+					prev->custom_properties.clear();
+					prev->var_shorthands.clear();
+				}
 
-				for (const auto& name_value : properties.GetCustomProperties())
-					meta->style.SetCustomProperty(name_value.first, name_value.second);
+				const auto& parsed_properties = properties.GetProperties();
+				const auto& parsed_custom_properties = properties.GetCustomProperties();
+				const auto& parsed_var_shorthands = properties.GetVarShorthands();
 
-				for (const auto& [shorthand_id, property] : properties.GetVarShorthands())
-					meta->style.SetVarShorthand(shorthand_id, property);
+				if (!parsed_properties.empty() || !parsed_custom_properties.empty() || !parsed_var_shorthands.empty())
+				{
+					if (!meta->style_attribute_properties)
+						meta->style_attribute_properties = MakeUnique<StyleAttributeProperties>();
+
+					StyleAttributeProperties& tracked = *meta->style_attribute_properties;
+					tracked.custom_properties.reserve(parsed_custom_properties.size());
+					tracked.var_shorthands.reserve(parsed_var_shorthands.size());
+
+					for (const auto& name_value : parsed_properties)
+					{
+						meta->style.SetProperty(name_value.first, name_value.second);
+						tracked.property_ids.Insert(name_value.first);
+					}
+
+					for (const auto& name_value : parsed_custom_properties)
+					{
+						meta->style.SetCustomProperty(name_value.first, name_value.second);
+						tracked.custom_properties.push_back(name_value.first);
+					}
+
+					for (const auto& [shorthand_id, property] : parsed_var_shorthands)
+					{
+						meta->style.SetVarShorthand(shorthand_id, property);
+						tracked.var_shorthands.push_back(shorthand_id);
+					}
+				}
+				else
+				{
+					meta->style_attribute_properties.reset();
+				}
 			}
-			else if (value.GetType() != Variant::NONE)
+			else if (value.GetType() == Variant::NONE)
+			{
+				if (StyleAttributeProperties* prev = meta->style_attribute_properties.get())
+				{
+					for (const PropertyId id : prev->property_ids)
+						meta->style.RemoveProperty(id);
+					for (const String& name : prev->custom_properties)
+						meta->style.RemoveCustomProperty(name);
+					for (const ShorthandId id : prev->var_shorthands)
+						meta->style.RemoveVarShorthand(id);
+					meta->style_attribute_properties.reset();
+				}
+			}
+			else
 				Log::Message(Log::LT_WARNING, "Invalid 'style' attribute, string type required. In element: %s", GetAddress().c_str());
 		}
 		else if (attribute == "lang")

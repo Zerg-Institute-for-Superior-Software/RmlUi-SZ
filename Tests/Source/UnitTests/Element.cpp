@@ -3,6 +3,7 @@
 #include "../Common/TestsInterface.h"
 #include "../Common/TestsShell.h"
 #include "../Common/TypesToString.h"
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -678,6 +679,62 @@ TEST_CASE("Element.TransformStateAfterVisibilityChange")
 	context->Render();
 
 	CHECK(ElementTransform(pane) == window_transform);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("Element.StyleAttribute")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(<rml><head></head><body><div style="color: red; width: 10px"/></body></rml>)");
+	REQUIRE(document);
+	Element* div = document->GetFirstChild();
+	REQUIRE(div);
+
+	CHECK(div->GetLocalProperty("color"));
+	CHECK(div->GetLocalProperty("width"));
+
+	div->SetProperty("height", "20px");
+
+	// A new style attribute replaces the previous one; properties set through the API are kept.
+	div->SetAttribute("style", "width: 30px");
+	CHECK(!div->GetLocalProperty("color"));
+	REQUIRE(div->GetLocalProperty("width"));
+	CHECK(div->GetLocalProperty("width")->ToString() == "30px");
+	CHECK(div->GetLocalProperty("height"));
+
+	// Empty style attribute removes previously set style-attribute properties while keeping API properties.
+	div->SetAttribute("style", "");
+	CHECK(!div->GetLocalProperty("width"));
+	CHECK(div->GetLocalProperty("height"));
+
+	// Removing the style attribute removes its properties.
+	div->SetAttribute("style", "width: 40px");
+	REQUIRE(div->GetLocalProperty("width"));
+	div->RemoveAttribute("style");
+	CHECK(!div->GetLocalProperty("width"));
+	CHECK(div->GetLocalProperty("height"));
+
+	// Custom properties follow the same rule.
+	div->SetAttribute("style", "--a: 1px; --b: 2px");
+	String rml = document->GetInnerRML();
+	CHECK(rml.find("--a") != String::npos);
+	div->SetAttribute("style", "--b: 3px");
+	rml = document->GetInnerRML();
+	CHECK(rml.find("--a") == String::npos);
+	CHECK(rml.find("--b: 3px") != String::npos);
+
+	// Var shorthands follow the same rule.
+	document->Show();
+	div->SetAttribute("style", "--m: 10px; margin: var(--m)");
+	context->Update();
+	CHECK(div->GetComputedValues().margin_left().value == 10.f);
+	div->SetAttribute("style", "--m: 10px");
+	context->Update();
+	CHECK(div->GetComputedValues().margin_left().value == 0.f);
 
 	document->Close();
 	TestsShell::ShutdownShell();

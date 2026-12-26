@@ -3,6 +3,7 @@
 #include "../../Include/RmlUi/Core/ComputedValues.h"
 #include "../../Include/RmlUi/Core/Element.h"
 #include "../../Include/RmlUi/Core/ElementScroll.h"
+#include "../../Include/RmlUi/Core/PropertyIdSet.h"
 #include "../../Include/RmlUi/Core/Traits.h"
 #include "../../Include/RmlUi/Core/Types.h"
 #include "ControlledLifetimeResource.h"
@@ -14,6 +15,12 @@
 
 namespace Rml {
 
+struct StyleAttributeProperties {
+	PropertyIdSet property_ids;
+	Vector<String> custom_properties;
+	Vector<ShorthandId> var_shorthands;
+};
+
 // Meta objects for element collected in a single struct to reduce memory allocations
 struct ElementMeta {
 	explicit ElementMeta(Element* el) : event_dispatcher(el), style(el), background_border(), effects(el), scroll(el), computed_values(el) {}
@@ -24,6 +31,8 @@ struct ElementMeta {
 	ElementEffects effects;
 	ElementScroll scroll;
 	Style::ComputedValues computed_values;
+	// Properties set by the current style attribute, lazily allocated only when used.
+	UniquePtr<StyleAttributeProperties> style_attribute_properties;
 };
 
 struct ElementMetaPool {
