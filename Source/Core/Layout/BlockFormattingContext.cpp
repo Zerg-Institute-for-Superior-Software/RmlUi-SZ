@@ -1,6 +1,7 @@
 #include "BlockFormattingContext.h"
 #include "../../../Include/RmlUi/Core/ComputedValues.h"
 #include "../../../Include/RmlUi/Core/Element.h"
+#include "../../../Include/RmlUi/Core/ElementText.h"
 #include "../../../Include/RmlUi/Core/Profiling.h"
 #include "../../../Include/RmlUi/Core/PropertyDefinition.h"
 #include "../../../Include/RmlUi/Core/StyleSheetSpecification.h"
@@ -107,15 +108,28 @@ UniquePtr<LayoutBox> BlockFormattingContext::Format(ContainerBox* parent_contain
 
 	container->ResetScrollbars(box);
 
-	// Format the element's children. In rare cases, it is possible that we need three iterations: Once to enable the
-	// horizontal scrollbar, then to enable the vertical scrollbar, and finally to format with both scrollbars enabled.
+	// Format the element's children (or the element itself if it is a direct text node forming an anonymous
+	// block formatting context, such as a direct text child of a flex container). In rare cases, we need up to
+	// three iterations to enable horizontal and/or vertical scrollbars.
+	ElementText* root_text_element = rmlui_dynamic_cast<ElementText*>(element);
+
 	for (int layout_iteration = 0; layout_iteration < 3; layout_iteration++)
 	{
 		bool all_children_formatted = true;
-		for (int i = 0; i < element->GetNumChildren() && all_children_formatted; i++)
+		if (root_text_element)
 		{
-			if (!FormatBlockContainerChild(container.get(), element->GetChild(i)))
-				all_children_formatted = false;
+			Box inline_box;
+			LayoutDetails::BuildBox(inline_box, containing_block, root_text_element, BuildBoxMode::Inline);
+			InlineBoxHandle inline_box_handle = container->AddInlineElement(root_text_element, inline_box);
+			container->CloseInlineElement(inline_box_handle);
+		}
+		else
+		{
+			for (int i = 0; i < element->GetNumChildren() && all_children_formatted; i++)
+			{
+				if (!FormatBlockContainerChild(container.get(), element->GetChild(i)))
+					all_children_formatted = false;
+			}
 		}
 
 		if (all_children_formatted && container->Close(nullptr))

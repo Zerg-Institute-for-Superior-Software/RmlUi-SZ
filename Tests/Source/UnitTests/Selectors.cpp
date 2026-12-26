@@ -589,3 +589,59 @@ TEST_CASE("Selectors.placeholder")
 	context->UnloadDocument(document);
 	TestsShell::ShutdownShell();
 }
+
+TEST_CASE("Selectors.select_options")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	static const String rml = R"(<rml><head><link type="text/rcss" href="/assets/rml.rcss"/></head><body>
+		<select id="sel">
+			<option id="opt1" class="choice" value="1"><span id="inner1">One</span></option>
+			<option id="opt2" class="choice" value="2">Two</option>
+		</select>
+	</body></rml>)";
+
+	ElementDocument* document = context->LoadDocumentFromMemory(rml);
+	REQUIRE(document);
+	document->Show();
+	context->Update();
+
+	Element* sel = document->GetElementById("sel");
+	REQUIRE(sel);
+
+	Element* opt1 = document->GetElementById("opt1");
+	Element* opt2 = document->GetElementById("opt2");
+	Element* inner1 = document->GetElementById("inner1");
+	REQUIRE(opt1);
+	REQUIRE(opt2);
+	REQUIRE(inner1);
+	CHECK(sel->GetElementById("opt2") == opt2);
+
+	ElementList by_tag;
+	document->GetElementsByTagName(by_tag, "option");
+	CHECK(ElementListToIds(by_tag) == "opt1 opt2");
+
+	ElementList by_class;
+	document->GetElementsByClassName(by_class, "choice");
+	CHECK(ElementListToIds(by_class) == "opt1 opt2");
+
+	CHECK(document->QuerySelector("#opt1") == opt1);
+	CHECK(document->QuerySelector("select option") == opt1);
+	CHECK(document->QuerySelector("select > option") == opt1);
+	CHECK(document->QuerySelector("select > #opt2") == opt2);
+	CHECK(sel->QuerySelector(":scope > option") == opt1);
+	CHECK(document->QuerySelector("body > option") == nullptr);
+
+	ElementList all_options;
+	document->QuerySelectorAll(all_options, "select > option");
+	CHECK(ElementListToIds(all_options) == "opt1 opt2");
+
+	// Universal selector inside <select> must traverse user options/descendants without leaking shadow <selectbox>/<selectvalue>.
+	ElementList all_in_select;
+	sel->QuerySelectorAll(all_in_select, "*");
+	CHECK(ElementListToIds(all_in_select) == "opt1 inner1 opt2");
+
+	context->UnloadDocument(document);
+	TestsShell::ShutdownShell();
+}

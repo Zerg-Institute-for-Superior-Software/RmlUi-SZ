@@ -79,21 +79,36 @@ bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 
 	bool result = false;
 	size_t num_dirty_variables_prev = 0;
+	Vector<DataView*> deferred_post_children_views;
+
+	struct PendingElementAttributes {
+		ObserverPtr<Element> element;
+		ElementAttributes attributes;
+	};
+	Vector<PendingElementAttributes> pending_attributes;
 
 	// View updates may result in newly added views, or even new dirty variables. Thus, we do the
 	// update recursively but with an upper limit. Without the loop, newly added views won't be
 	// updated until the next Update() call.
-	for (int i = 0; (i == 0 || !views_to_add.empty() || num_dirty_variables_prev != dirty_variables.size()) && i < 10; i++)
+	for (int i = 0; (i == 0 || !views_to_add.empty() || !deferred_post_children_views.empty() || num_dirty_variables_prev != dirty_variables.size()) &&
+		 i < 10;
+		 i++)
 	{
 		RMLUI_ZoneScopedN("DataViews::Update  Iteration");
 		num_dirty_variables_prev = dirty_variables.size();
 
 		Vector<DataView*> dirty_views;
 
+		if (!deferred_post_children_views.empty())
+		{
+			dirty_views.insert(dirty_views.end(), deferred_post_children_views.begin(), deferred_post_children_views.end());
+			deferred_post_children_views.clear();
+		}
+
 		if (!views_to_add.empty())
 		{
 			RMLUI_ZoneScopedN("DataViews::Update  Add views");
-			dirty_views.reserve(views_to_add.size());
+			dirty_views.reserve(dirty_views.size() + views_to_add.size());
 			for (auto&& view : views_to_add)
 			{
 				if (!view || !view->IsValid())
@@ -143,13 +158,43 @@ bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 				dirty_views.erase(it_remove, dirty_views.end());
 			}
 
-			// Sort by the element's depth in the document tree so that any structural changes due to a changed variable are reflected in the
-			// element's children. Eg. the 'data-for' view will remove children if any of its data variable array size is reduced.
+			// Sort by post-children tier first, then by element depth in the document tree so structural views
+			// (such as 'data-for') run before their generated children, and post-children views (such as '<select>'
+			// value bindings) run after generated '<option>' children have updated.
 			{
 				RMLUI_ZoneScopedN("DataViews::Update  Sort by element depth");
-				std::sort(dirty_views.begin(), dirty_views.end(), [](auto&& left, auto&& right) { return left->GetSortOrder() < right->GetSortOrder(); });
+				std::sort(dirty_views.begin(), dirty_views.end(), [](auto&& left, auto&& right) {
+					if (left->IsPostChildren() != right->IsPostChildren())
+						return !left->IsPostChildren();
+					return left->GetSortOrder() < right->GetSortOrder();
+				});
 			}
 		}
+
+		int pending_depth = -1;
+		auto flush_pending_attributes = [&]() {
+			if (pending_attributes.empty())
+				return;
+
+			for (auto& entry : pending_attributes)
+			{
+				if (Element* el = entry.element.get())
+				{
+					if (entry.attributes.size() == 1)
+					{
+						auto it = entry.attributes.begin();
+						el->SetAttribute(it->first, it->second);
+					}
+					else if (!entry.attributes.empty())
+					{
+						el->SetAttributes(entry.attributes);
+					}
+					result = true;
+				}
+			}
+			pending_attributes.clear();
+			pending_depth = -1;
+		};
 
 		for (DataView* view : dirty_views)
 		{
@@ -157,13 +202,64 @@ bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 			if (!view)
 				continue;
 
-			if (view->IsValid())
+			if (!view->IsValid())
+				continue;
+
+			const int view_depth = view->GetSortOrder() / 2000;
+			if (!pending_attributes.empty() &&
+				(view->IsPostChildren() || view_depth != pending_depth || view->RequiresPendingAttributeFlush()))
 			{
+				flush_pending_attributes();
+			}
+
+			if (view->IsPostChildren())
+			{
+				if (!views_to_add.empty() && i < 9)
+				{
+					// Defer until the next iteration so newly spawned child views (e.g. data-for <option>s) update first.
+					deferred_post_children_views.push_back(view);
+					continue;
+				}
+
 				RMLUI_ZoneScopedN("DataViews::Update  Update view");
 				RMLUI_ZoneNameElement(view->GetElement());
 				result |= view->Update(model);
+				continue;
 			}
+
+			Element* attr_element = nullptr;
+			String attr_name;
+			String attr_value;
+			const DataView::AttributeEvalResult eval = view->EvaluateAttributeUpdate(model, attr_element, attr_name, attr_value);
+			if (eval == DataView::AttributeEvalResult::Changed)
+			{
+				PendingElementAttributes* target = nullptr;
+				for (auto& entry : pending_attributes)
+				{
+					if (entry.element.get() == attr_element)
+					{
+						target = &entry;
+						break;
+					}
+				}
+				if (!target)
+				{
+					pending_attributes.push_back(PendingElementAttributes{attr_element->GetObserverPtr(), {}});
+					target = &pending_attributes.back();
+				}
+				target->attributes[attr_name] = Variant(std::move(attr_value));
+				pending_depth = view_depth;
+				continue;
+			}
+			if (eval == DataView::AttributeEvalResult::Unchanged)
+				continue;
+
+			RMLUI_ZoneScopedN("DataViews::Update  Update view");
+			RMLUI_ZoneNameElement(view->GetElement());
+			result |= view->Update(model);
 		}
+
+		flush_pending_attributes();
 
 		// Destroy views marked for destruction using O(1) membership lookup + contiguous bucket sweep.
 		if (!views_to_remove.empty())
@@ -180,6 +276,13 @@ bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 				removed_views.insert(view.get());
 				for (const String& name : view->GetVariableNameList())
 					affected_names.insert(name);
+			}
+
+			if (!deferred_post_children_views.empty())
+			{
+				deferred_post_children_views.erase(std::remove_if(deferred_post_children_views.begin(), deferred_post_children_views.end(),
+													   [&removed_views](const DataView* v) { return removed_views.count(v) != 0; }),
+					deferred_post_children_views.end());
 			}
 
 			for (const String& name : affected_names)

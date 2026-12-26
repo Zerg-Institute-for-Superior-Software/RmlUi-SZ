@@ -12,6 +12,156 @@
 
 namespace Rml {
 
+static ComputedAxisSize SanitizePercentagesForShrinkToFit(ComputedAxisSize computed)
+{
+	if (computed.size.type == Style::LengthPercentageAuto::Percentage)
+		computed.size = Style::LengthPercentageAuto(Style::LengthPercentageAuto::Auto);
+	if (computed.min_size.type == Style::LengthPercentage::Percentage)
+		computed.min_size = Style::LengthPercentage(Style::LengthPercentage::Length, 0.f);
+	if (computed.max_size.type == Style::LengthPercentage::Percentage)
+		computed.max_size = Style::LengthPercentage(Style::LengthPercentage::Length, FLT_MAX);
+	return computed;
+}
+
+static void ComputeIntrinsicColumnWidths(const TableGrid& grid, TrackMetricList& column_metrics, float table_gap_x)
+{
+	bool has_non_fixed = false;
+	for (const TrackMetric& metric : column_metrics)
+	{
+		if (metric.sizing_mode != TrackSizingMode::Fixed)
+		{
+			has_non_fixed = true;
+			break;
+		}
+	}
+	if (!has_non_fixed)
+		return;
+
+	const Vector2f unconstrained_cb(-1.f, -1.f);
+	auto measure_cell_border_width = [&](Element* element_cell) -> float {
+		Box cell_box;
+		LayoutDetails::BuildBox(cell_box, Vector2f(0.f), element_cell, BuildBoxMode::UnalignedBlock);
+		const float content_w = LayoutDetails::GetShrinkToFitWidth(element_cell, unconstrained_cb);
+		return content_w + cell_box.GetSizeAcross(BoxDirection::Horizontal, BoxArea::Border, BoxArea::Padding);
+	};
+
+	// Pass 1: single-column cells establish intrinsic content widths for non-fixed columns.
+	for (const TableGrid::Cell& cell : grid.cells)
+	{
+		if (cell.column_begin != cell.column_last)
+			continue;
+		const int col = cell.column_begin;
+		if (col < 0 || col >= (int)column_metrics.size() || column_metrics[col].sizing_mode == TrackSizingMode::Fixed)
+			continue;
+
+		const float cell_border_w = measure_cell_border_width(cell.element_cell);
+		column_metrics[col].fixed_size = Math::Max(column_metrics[col].fixed_size, cell_border_w);
+	}
+
+	// Pass 2: multi-column spanning cells distribute any remaining excess width across spanned non-fixed columns.
+	for (const TableGrid::Cell& cell : grid.cells)
+	{
+		if (cell.column_last <= cell.column_begin)
+			continue;
+
+		int num_non_fixed = 0;
+		float current_span_width = table_gap_x * float(cell.column_last - cell.column_begin);
+		for (int c = cell.column_begin; c <= cell.column_last && c < (int)column_metrics.size(); c++)
+		{
+			const TrackMetric& m = column_metrics[c];
+			current_span_width += m.fixed_size;
+			if (c > cell.column_begin)
+				current_span_width += m.sum_margin_a + m.column_padding_border_a + m.group_padding_border_a;
+			if (c < cell.column_last)
+				current_span_width += m.sum_margin_b + m.column_padding_border_b + m.group_padding_border_b;
+			if (m.sizing_mode != TrackSizingMode::Fixed)
+				num_non_fixed++;
+		}
+
+		if (num_non_fixed == 0)
+			continue;
+
+		const float cell_border_w = measure_cell_border_width(cell.element_cell);
+		const float excess = cell_border_w - current_span_width;
+		if (excess > 0.f)
+		{
+			const float share = excess / float(num_non_fixed);
+			for (int c = cell.column_begin; c <= cell.column_last && c < (int)column_metrics.size(); c++)
+			{
+				if (column_metrics[c].sizing_mode != TrackSizingMode::Fixed)
+					column_metrics[c].fixed_size += share;
+			}
+		}
+	}
+
+	for (TrackMetric& metric : column_metrics)
+	{
+		if (metric.sizing_mode != TrackSizingMode::Fixed)
+			metric.fixed_size = Math::Clamp(metric.fixed_size, metric.min_size, metric.max_size);
+	}
+}
+
+float TableFormattingContext::GetShrinkToFitWidth(Element* element_table, Vector2f containing_block)
+{
+	RMLUI_ASSERT(element_table);
+	RMLUI_ZoneScoped;
+
+	const Vector2f safe_cb = Math::Max(containing_block, Vector2f(0.f));
+	RootBox root_box(safe_cb);
+	TableWrapper table_wrapper(element_table, &root_box);
+	if (table_wrapper.IsScrollContainer())
+		return 0.f;
+
+	const ComputedValues& computed_table = element_table->GetComputedValues();
+	Box table_box;
+	LayoutDetails::BuildBox(table_box, safe_cb, element_table, BuildBoxMode::UnalignedBlock);
+
+	float table_min_width = 0.f;
+	float table_max_width = FLT_MAX;
+	LayoutDetails::GetMinMaxWidth(table_min_width, table_max_width, computed_table, table_box, safe_cb.x);
+
+	TableGrid grid;
+	grid.Build(element_table, table_wrapper);
+	if (grid.columns.empty())
+		return Math::Clamp(0.f, table_min_width, table_max_width);
+
+	const float table_gap_x = ResolveValue(computed_table.column_gap(), 0.f);
+	TrackMetricList column_metrics(grid.columns.size());
+	TracksSizing sizing(column_metrics, 0.0f, table_gap_x);
+
+	for (int i = 0; i < (int)column_metrics.size(); i++)
+	{
+		if (Element* element_group = grid.columns[i].element_group)
+		{
+			const ComputedAxisSize computed = SanitizePercentagesForShrinkToFit(LayoutDetails::BuildComputedHorizontalSize(element_group->GetComputedValues()));
+			sizing.ApplyGroupElement(i, grid.columns[i].group_span, computed);
+		}
+		if (Element* element_column = grid.columns[i].element_column)
+		{
+			const ComputedAxisSize computed = SanitizePercentagesForShrinkToFit(LayoutDetails::BuildComputedHorizontalSize(element_column->GetComputedValues()));
+			sizing.ApplyTrackElement(i, grid.columns[i].column_span, computed);
+		}
+	}
+
+	for (int i = 0; i < (int)grid.columns.size(); i++)
+	{
+		if (Element* element_cell = grid.columns[i].element_cell)
+		{
+			const ComputedAxisSize computed = SanitizePercentagesForShrinkToFit(LayoutDetails::BuildComputedHorizontalSize(element_cell->GetComputedValues()));
+			sizing.ApplyCellElement(i, grid.columns[i].cell_span, computed);
+		}
+	}
+
+	ComputeIntrinsicColumnWidths(grid, column_metrics, table_gap_x);
+
+	for (TrackMetric& metric : column_metrics)
+		metric.sizing_mode = TrackSizingMode::Fixed;
+
+	TrackBoxList columns;
+	const float columns_full_width = BuildColumnBoxes(columns, column_metrics, grid.columns, table_gap_x);
+	return Math::Clamp(columns_full_width, table_min_width, table_max_width);
+}
+
 UniquePtr<LayoutBox> TableFormattingContext::Format(ContainerBox* parent_container, Element* element_table, const Box* override_initial_box)
 {
 	RMLUI_ZoneScopedC(0xAFAF4F);
@@ -46,6 +196,13 @@ UniquePtr<LayoutBox> TableFormattingContext::Format(ContainerBox* parent_contain
 	// Format the table, this may adjust the box content size.
 	const Vector2f initial_content_size = box.GetSize();
 	context.table_auto_height = (initial_content_size.y < 0.0f);
+
+	const bool width_auto = (computed_table.width().type == Style::Width::Auto);
+	const bool abs_pos = (computed_table.position() == Style::Position::Absolute || computed_table.position() == Style::Position::Fixed);
+	const bool inset_auto = (computed_table.left().type == Style::Left::Auto || computed_table.right().type == Style::Right::Auto);
+	context.table_shrink_to_fit = width_auto &&
+		(computed_table.display() == Style::Display::InlineTable || computed_table.float_() != Style::Float::None || (abs_pos && inset_auto) ||
+			override_initial_box != nullptr);
 
 	context.table_content_offset = box.GetPosition();
 	context.table_initial_content_size = Vector2f(initial_content_size.x, Math::Max(0.0f, initial_content_size.y));
@@ -156,14 +313,31 @@ void TableFormattingContext::DetermineColumnWidths(TrackBoxList& columns, float&
 		}
 	}
 
-	// Convert any auto widths to flexible width.
-	for (TrackMetric& metric : column_metrics)
+	// Convert any auto widths to flexible width. When formatting a shrink-to-fit table, weight auto columns
+	// proportionally to their intrinsic content widths so auto columns fit their content without spurious wrapping.
+	if (table_shrink_to_fit)
 	{
-		if (metric.sizing_mode == TrackSizingMode::Auto)
+		ComputeIntrinsicColumnWidths(grid, column_metrics, table_gap.x);
+		for (TrackMetric& metric : column_metrics)
 		{
-			metric.sizing_mode = TrackSizingMode::Flexible;
-			metric.fixed_size = 0.0f;
-			metric.flex_size = 1.0f;
+			if (metric.sizing_mode == TrackSizingMode::Auto)
+			{
+				metric.sizing_mode = TrackSizingMode::Flexible;
+				metric.flex_size = Math::Max(metric.fixed_size, 1.0f);
+				metric.fixed_size = 0.0f;
+			}
+		}
+	}
+	else
+	{
+		for (TrackMetric& metric : column_metrics)
+		{
+			if (metric.sizing_mode == TrackSizingMode::Auto)
+			{
+				metric.sizing_mode = TrackSizingMode::Flexible;
+				metric.fixed_size = 0.0f;
+				metric.flex_size = 1.0f;
+			}
 		}
 	}
 

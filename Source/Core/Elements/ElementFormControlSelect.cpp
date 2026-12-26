@@ -103,9 +103,15 @@ bool ElementFormControlSelect::IsSelectBoxVisible()
 	return widget->IsSelectBoxVisible();
 }
 
+Element* ElementFormControlSelect::GetSelectBoxElement() const
+{
+	return widget ? widget->GetSelectBoxElement() : nullptr;
+}
+
 void ElementFormControlSelect::GetInnerRML(String& content, const GetRMLConfig& config) const
 {
 	widget->GetSelectBoxElement()->GetInnerRML(content, config);
+	Element::GetInnerRML(content, config);
 }
 
 void ElementFormControlSelect::OnUpdate()

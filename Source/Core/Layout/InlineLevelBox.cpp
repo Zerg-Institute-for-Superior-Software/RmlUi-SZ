@@ -180,9 +180,20 @@ void InlineLevelBox_Text::Submit(const PlacedFragment& placed_fragment)
 
 	if (principal_box)
 	{
-		element_offset = placed_fragment.position;
-		text_element->SetOffset(placed_fragment.position, placed_fragment.offset_parent);
 		text_element->ClearLines();
+		if (placed_fragment.offset_parent == text_element)
+		{
+			// Direct text node formatted as its own block formatting context root (e.g. flex item):
+			// do not create a self-referential offset parent; keep the line's baseline/alignment offset
+			// directly on each line so the parent container can position the text box without clobbering it.
+			element_offset = Vector2f(0.f);
+			line_offset = placed_fragment.position;
+		}
+		else
+		{
+			element_offset = placed_fragment.position;
+			text_element->SetOffset(placed_fragment.position, placed_fragment.offset_parent);
+		}
 	}
 	else
 	{

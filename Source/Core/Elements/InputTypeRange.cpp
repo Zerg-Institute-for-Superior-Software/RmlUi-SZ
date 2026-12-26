@@ -44,20 +44,20 @@ bool InputTypeRange::OnAttributeChange(const ElementAttributes& changed_attribut
 	}
 
 	auto it_step = changed_attributes.find("step");
-	if (it_step != changed_attributes.end())
-		widget->SetStep(it_step->second.Get(1.0f));
-
 	auto it_min = changed_attributes.find("min");
-	if (it_min != changed_attributes.end())
-		widget->SetMinValue(it_min->second.Get(0.0f));
-
 	auto it_max = changed_attributes.find("max");
-	if (it_max != changed_attributes.end())
-		widget->SetMaxValue(it_max->second.Get(100.f));
-
 	auto it_value = changed_attributes.find("value");
-	if (it_value != changed_attributes.end())
-		widget->SetValue(it_value->second.Get(0.0f));
+
+	const bool has_step = (it_step != changed_attributes.end());
+	const bool has_min = (it_min != changed_attributes.end());
+	const bool has_max = (it_max != changed_attributes.end());
+	const bool has_value = (it_value != changed_attributes.end());
+
+	if (has_step || has_min || has_max || has_value)
+	{
+		widget->SetRangeParameters(has_min, has_min ? it_min->second.Get(0.0f) : 0.0f, has_max, has_max ? it_max->second.Get(100.f) : 100.f,
+			has_step, has_step ? it_step->second.Get(1.0f) : 1.0f, has_value, has_value ? it_value->second.Get(0.0f) : 0.0f);
+	}
 
 	return !dirty_layout;
 }

@@ -6,6 +6,7 @@
 #include "FlexFormattingContext.h"
 #include "FormattingContext.h"
 #include "LayoutDetails.h"
+#include "TableFormattingContext.h"
 #include <algorithm>
 #include <cmath>
 
@@ -300,12 +301,10 @@ void TableWrapper::Close(const Vector2f visible_overflow_size, const Box& box, f
 
 float TableWrapper::GetShrinkToFitWidth() const
 {
-	// We don't currently support shrink-to-fit layout of tables. However, for the trivial case of a fixed width, we
-	// simply return that.
 	if (element->GetComputedValues().width().type == Style::Width::Type::Length)
 		return box.GetSize().x;
 
-	return 0.0f;
+	return TableFormattingContext::GetShrinkToFitWidth(element, Vector2f(10000.0f, 10000.0f));
 }
 
 String TableWrapper::DebugDumpTree(int depth) const

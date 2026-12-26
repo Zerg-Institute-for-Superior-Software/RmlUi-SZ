@@ -10,7 +10,10 @@
 #include "../../../Include/RmlUi/Core/Math.h"
 #include "../../../Include/RmlUi/Core/Profiling.h"
 #include "../../../Include/RmlUi/Core/Property.h"
+#include "../../../Include/RmlUi/Core/StyleSheet.h"
 #include "../DataModel.h"
+#include "../ElementDefinition.h"
+#include "../ElementStyle.h"
 
 namespace Rml {
 
@@ -58,35 +61,99 @@ WidgetDropDown::~WidgetDropDown()
 
 void WidgetDropDown::OnUpdate()
 {
+	const String select_value = parent_element->GetAttribute("value", String());
+	const int num_options = selection_element->GetNumChildren();
+
 	if (selection_dirty)
 	{
 		// Find the best option element to select in the following priority:
-		//  1. First option with 'selected' attribute.
+		//  1. First non-data-for option with 'selected' attribute (not stale against an updated select value).
 		//  2. An option whose 'value' attribute matches the select 'value' attribute.
-		//  3. The first option.
-		// The select element's value may change as a result of this.
-		const String select_value = parent_element->GetAttribute("value", String());
-		Element* select_option = selection_element->GetFirstChild();
+		//  3. The first visible (non-display:none) non-data-for option, falling back to the first non-data-for option.
+		Element* fallback_option = nullptr;
+		Element* value_match_option = nullptr;
+		Element* selected_attr_option = nullptr;
 
-		const int num_options = selection_element->GetNumChildren();
+		auto is_option_hidden = [](Element* option) -> bool {
+			if (option->GetDisplay() == Style::Display::None)
+				return true;
+			if (const Property* display_prop = option->GetLocalProperty(PropertyId::Display))
+				return display_prop->Get<Style::Display>() == Style::Display::None;
+			if (const StyleSheet* stylesheet = option->GetStyleSheet())
+			{
+				if (SharedPtr<const ElementDefinition> def = stylesheet->GetElementDefinition(option))
+				{
+					if (const Property* def_display = def->GetProperty(PropertyId::Display))
+						return def_display->Get<Style::Display>() == Style::Display::None;
+				}
+			}
+			return false;
+		};
+
+		bool fallback_is_hidden = true;
 		for (int i = 0; i < num_options; i++)
 		{
 			Element* option = selection_element->GetChild(i);
-			if (option->HasAttribute("selected"))
+			if (option->HasAttribute("data-for"))
+				continue;
+
+			const bool option_hidden = is_option_hidden(option);
+			if (!fallback_option || (fallback_is_hidden && !option_hidden))
 			{
-				select_option = option;
-				break;
+				fallback_option = option;
+				fallback_is_hidden = option_hidden;
 			}
-			else if (!select_value.empty() && select_value == option->GetAttribute("value", String()))
+
+			if (!selected_attr_option && option->HasAttribute("selected"))
 			{
-				select_option = option;
+				if (!option->IsPseudoClassSet("checked") || select_value.empty() || select_value == option->GetAttribute("value", String()))
+					selected_attr_option = option;
+			}
+			if (!value_match_option && !select_value.empty() && select_value == option->GetAttribute("value", String()))
+			{
+				value_match_option = option;
 			}
 		}
 
+		Element* select_option = selected_attr_option ? selected_attr_option : (value_match_option ? value_match_option : fallback_option);
 		if (select_option)
 			SetSelection(select_option);
 
 		selection_dirty = false;
+	}
+	else
+	{
+		// Detect runtime attribute/data changes that did not add or remove child elements (e.g. data-attrif-selected
+		// or in-place array reordering under data-for).
+		Element* newly_selected_option = nullptr;
+		Element* current_checked_option = nullptr;
+		Element* value_match_option = nullptr;
+
+		for (int i = 0; i < num_options; i++)
+		{
+			Element* option = selection_element->GetChild(i);
+			if (option->HasAttribute("data-for"))
+				continue;
+
+			const bool has_selected = option->HasAttribute("selected");
+			const bool is_checked = option->IsPseudoClassSet("checked");
+			if (has_selected && !is_checked && !newly_selected_option)
+				newly_selected_option = option;
+			if (is_checked && !current_checked_option)
+				current_checked_option = option;
+			if (!value_match_option && !select_value.empty() && select_value == option->GetAttribute("value", String()))
+				value_match_option = option;
+		}
+
+		if (newly_selected_option)
+		{
+			SetSelection(newly_selected_option);
+		}
+		else if (value_match_option &&
+			(!current_checked_option || current_checked_option->GetAttribute("value", String()) != select_value))
+		{
+			SetSelection(value_match_option);
+		}
 	}
 
 	if (value_rml_dirty)
@@ -263,6 +330,9 @@ void WidgetDropDown::OnValueChange(const String& value)
 		for (int i = 0; i < num_options; i++)
 		{
 			Element* option = selection_element->GetChild(i);
+			if (option->HasAttribute("data-for"))
+				continue;
+
 			Variant* variant = option->GetAttribute("value");
 			if (variant && variant->Get<String>() == value)
 			{
@@ -271,8 +341,21 @@ void WidgetDropDown::OnValueChange(const String& value)
 			}
 		}
 
-		if (select_option && !select_option->HasAttribute("selected"))
-			SetSelection(select_option);
+		if (select_option)
+		{
+			if (!select_option->HasAttribute("selected") || !select_option->IsPseudoClassSet("checked"))
+				SetSelection(select_option);
+		}
+		else
+		{
+			// Clear stale selection markers so OnUpdate() will not revert to a previous option when options update.
+			for (int i = 0; i < num_options; i++)
+			{
+				Element* option = selection_element->GetChild(i);
+				option->RemoveAttribute("selected");
+				option->SetPseudoClass("checked", false);
+			}
+		}
 	}
 
 	Dictionary parameters;
@@ -423,8 +506,9 @@ void WidgetDropDown::OnChildAdd(Element* element)
 	if (element->GetParentNode() != selection_element || element->HasAttribute("data-for") || element->GetTagName() != "option")
 		return;
 
-	// Force to block display. Register a click handler so we can be notified of selection.
-	element->SetProperty(PropertyId::Display, Property(Style::Display::Block));
+	// Default <option> display to block without injecting an inline style, so RCSS rules, style="display: none",
+	// and data-if can override it cleanly. Register a click handler so we can be notified of selection.
+	element->GetStyle()->SetDefaultDisplay(Style::Display::Block);
 	element->SetProperty(PropertyId::Clip, Property(Style::Clip::Type::Auto));
 	element->AddEventListener(EventId::Click, this);
 
@@ -442,6 +526,7 @@ void WidgetDropDown::OnChildRemove(Element* element)
 		return;
 
 	element->RemoveEventListener(EventId::Click, this);
+	element->GetStyle()->SetDefaultDisplay(Style::Display::Inline);
 
 	if (element->HasAttribute("selected"))
 		SetSelection(nullptr);

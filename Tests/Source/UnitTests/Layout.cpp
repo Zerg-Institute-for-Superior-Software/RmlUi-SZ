@@ -382,3 +382,75 @@ TEST_CASE("Layout.WordBreak.AsciiAndMultibyteUtf8")
 	document->Close();
 	TestsShell::ShutdownShell();
 }
+
+TEST_CASE("Layout.table_shrink_to_fit")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	static const String rml = R"(<rml><head>
+		<link type="text/rcss" href="/assets/rml.rcss"/>
+		<style>
+			body { font-family: LatoLatin; font-size: 16px; width: 800px; height: 600px; }
+			td { padding: 4px; }
+			#inline_tbl { display: inline-table; }
+			#float_tbl { display: table; float: left; }
+			#abs_tbl { display: table; position: absolute; left: 0px; top: 200px; }
+			#block_tbl { display: table; }
+			#flex_wrap { display: flex; width: 800px; }
+			#flex_tbl { display: table; }
+			#fixed_and_span { display: inline-table; }
+		</style>
+	</head><body>
+		<div><table id="inline_tbl"><tr><td id="ic0">A</td><td id="ic1">Much Longer Column Text</td></tr></table></div>
+		<div style="overflow: hidden;"><table id="float_tbl"><tr><td>A</td><td>Much Longer Column Text</td></tr></table></div>
+		<table id="abs_tbl"><tr><td>A</td><td>Much Longer Column Text</td></tr></table>
+		<table id="block_tbl"><tr><td id="bc0">A</td><td id="bc1">B</td></tr></table>
+		<div id="flex_wrap"><table id="flex_tbl"><tr><td>A</td><td>Much Longer Column Text</td></tr></table></div>
+		<div><table id="fixed_and_span"><col style="width: 60px;"/><col/><tr><td>X</td><td>Y</td></tr><tr><td colspan="2">Wide Spanning Header Content</td></tr></table></div>
+	</body></rml>)";
+
+	ElementDocument* document = context->LoadDocumentFromMemory(rml);
+	REQUIRE(document);
+	document->Show();
+	TestsShell::RenderLoop();
+
+	Element* inline_tbl = document->GetElementById("inline_tbl");
+	Element* float_tbl = document->GetElementById("float_tbl");
+	Element* abs_tbl = document->GetElementById("abs_tbl");
+	Element* block_tbl = document->GetElementById("block_tbl");
+	Element* flex_tbl = document->GetElementById("flex_tbl");
+	Element* fixed_and_span = document->GetElementById("fixed_and_span");
+	Element* ic0 = document->GetElementById("ic0");
+	Element* ic1 = document->GetElementById("ic1");
+	Element* bc0 = document->GetElementById("bc0");
+	Element* bc1 = document->GetElementById("bc1");
+	REQUIRE(inline_tbl);
+	REQUIRE(float_tbl);
+	REQUIRE(abs_tbl);
+	REQUIRE(block_tbl);
+	REQUIRE(flex_tbl);
+	REQUIRE(fixed_and_span);
+
+	const float inline_w = inline_tbl->GetBox().GetSize().x;
+	CHECK(inline_w > 100.f);
+	CHECK(inline_w < 400.f);
+	// Float, abspos, and flex-item auto-width tables all shrink-to-fit to the exact same intrinsic width.
+	CHECK(float_tbl->GetBox().GetSize().x == doctest::Approx(inline_w));
+	CHECK(abs_tbl->GetBox().GetSize().x == doctest::Approx(inline_w));
+	CHECK(flex_tbl->GetBox().GetSize().x == doctest::Approx(inline_w));
+
+	// Shrink-to-fit columns size proportionally to content (no equal 50/50 split that wraps the wide column).
+	CHECK(ic1->GetBox().GetSize().x > ic0->GetBox().GetSize().x * 3.f);
+
+	// Normal-flow block table with width: auto preserves full 800px containing-block width and equal auto columns.
+	CHECK(block_tbl->GetBox().GetSize().x == doctest::Approx(800.f));
+	CHECK(bc0->GetBox().GetSize().x == doctest::Approx(bc1->GetBox().GetSize().x));
+
+	// Colspan excess distributes cleanly on top of fixed + auto columns.
+	CHECK(fixed_and_span->GetBox().GetSize().x > 120.f);
+	CHECK(fixed_and_span->GetBox().GetSize().x < 400.f);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}

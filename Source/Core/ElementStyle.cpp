@@ -108,7 +108,14 @@ ElementStyle::PropertyElementPair ElementStyle::GetSpecifiedProperty(const Prope
 		}
 	}
 
-	// No property available! Return the default value.
+	// No property available! Return the element's default display if overridden, else the specification default.
+	if (id == PropertyId::Display && sources.element && sources.element->GetStyle()->GetDefaultDisplay() == Style::Display::Block)
+	{
+		static Property default_block_display_property(Style::Display::Block);
+		default_block_display_property.definition = property_definition;
+		return {&default_block_display_property, nullptr};
+	}
+
 	return {property_definition->GetDefaultValue(), nullptr};
 }
 
@@ -568,6 +575,9 @@ const PseudoClassMap& ElementStyle::GetActivePseudoClasses() const
 
 bool ElementStyle::SetClass(const String& class_name, bool activate)
 {
+	if (class_name.empty())
+		return false;
+
 	const auto class_location = std::find(classes.begin(), classes.end(), class_name);
 
 	bool changed = false;
@@ -599,7 +609,23 @@ bool ElementStyle::IsClassSet(const String& class_name) const
 void ElementStyle::SetClassNames(const String& class_names)
 {
 	classes.clear();
-	StringUtilities::ExpandString(classes, class_names, ' ');
+	StringList parsed;
+	StringUtilities::ExpandString(parsed, class_names, ' ');
+	classes.reserve(parsed.size());
+	for (String& token : parsed)
+	{
+		if (!token.empty() && std::find(classes.begin(), classes.end(), token) == classes.end())
+			classes.push_back(std::move(token));
+	}
+}
+
+void ElementStyle::SetDefaultDisplay(Style::Display display)
+{
+	if (default_display != display)
+	{
+		default_display = display;
+		DirtyProperty(PropertyId::Display);
+	}
 }
 
 String ElementStyle::GetClassNames() const
@@ -958,6 +984,9 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 		// cases it seems simply assigning all non-inherited values is faster than iterating the dirty properties.
 		values.CopyNonInherited(DefaultComputedValues());
 	}
+
+	if (default_display != Style::Display::Inline)
+		values.display(default_display);
 
 	if (parent_values)
 		values.CopyInherited(*parent_values);

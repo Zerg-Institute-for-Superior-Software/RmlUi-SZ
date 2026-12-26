@@ -1,5 +1,6 @@
 #include "../../../Include/RmlUi/Core/Elements/ElementFormControlInput.h"
 #include "../../../Include/RmlUi/Core/Event.h"
+#include "../ElementStyle.h"
 #include "InputTypeButton.h"
 #include "InputTypeCheckbox.h"
 #include "InputTypeRadio.h"
@@ -121,9 +122,13 @@ void ElementFormControlInput::OnAttributeChange(const ElementAttributes& changed
 			type = MakeUnique<InputTypeText>(this);
 		}
 
+		// Update the implicit input-type class without populating a synthetic 'class' attribute on the element.
+		bool class_changed = false;
 		if (!type_name.empty())
-			SetClass(type_name, false);
-		SetClass(new_type_name, true);
+			class_changed |= GetStyle()->SetClass(type_name, false);
+		class_changed |= GetStyle()->SetClass(new_type_name, true);
+		if (class_changed)
+			DirtyDefinition(DirtyNodes::SelfAndSiblings);
 		type_name = new_type_name;
 
 		DirtyLayout();

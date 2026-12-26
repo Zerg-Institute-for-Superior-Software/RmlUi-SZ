@@ -1,5 +1,6 @@
 #include "StyleSheetNode.h"
 #include "../../Include/RmlUi/Core/Element.h"
+#include "../../Include/RmlUi/Core/Elements/ElementFormControlSelect.h"
 #include "../../Include/RmlUi/Core/Profiling.h"
 #include "../../Include/RmlUi/Core/StyleSheet.h"
 #include "StyleSheetFactory.h"
@@ -281,9 +282,14 @@ bool StyleSheetNode::TraverseMatch(const Element* element, const Element* scope)
 		{
 			if (parent->Match(element, scope) && parent->TraverseMatch(element, scope))
 				return true;
-			// If the node has a child combinator we must match this first ancestor.
-			else if (selector.combinator == SelectorCombinator::Child)
+			// If the node has a child combinator we must match this first ancestor, except when transparently
+			// traversing past a <select>'s internal non-DOM <selectbox> wrapper so 'select > option' matches.
+			if (selector.combinator == SelectorCombinator::Child)
+			{
+				if (element->GetTagName() == "selectbox" && rmlui_dynamic_cast<const ElementFormControlSelect*>(element->GetParentNode()))
+					continue;
 				return false;
+			}
 		}
 	}
 	break;

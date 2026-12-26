@@ -1,5 +1,6 @@
 #include "../Common/TestsShell.h"
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
@@ -190,5 +191,73 @@ TEST_CASE("form.input.password.maxlength")
 	CHECK(input->GetValue() == "a");
 
 	document->Close();
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("form.input.range.dynamic_min_max_data_value")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	float min_val = 2.f;
+	float max_val = 10.f;
+	float cur_val = 6.f;
+
+	DataModelConstructor constructor = context->CreateDataModel("range_model");
+	REQUIRE(constructor);
+	constructor.Bind("min_val", &min_val);
+	constructor.Bind("max_val", &max_val);
+	constructor.Bind("cur_val", &cur_val);
+	DataModelHandle handle = constructor.GetModelHandle();
+
+	static const String rml = R"(<rml><head>
+		<link type="text/rcss" href="/assets/rml.rcss"/>
+		<style>
+			body { width: 400px; height: 200px; }
+			input.range { width: 200px; height: 16px; }
+		</style>
+	</head><body>
+		<div data-model="range_model">
+			<input id="rng" type="range" data-value="cur_val" data-attr-min="min_val" data-attr-max="max_val"/>
+		</div>
+	</body></rml>)";
+
+	ElementDocument* document = context->LoadDocumentFromMemory(rml);
+	REQUIRE(document);
+	document->Show();
+	context->Update();
+
+	auto* range = rmlui_dynamic_cast<ElementFormControlInput*>(document->GetElementById("rng"));
+	REQUIRE(range);
+	// Initial data-value must not be clobbered to min_val (2.0) when dynamic min/max are bound alongside data-value (#806).
+	CHECK(cur_val == doctest::Approx(6.f));
+	CHECK(range->GetAttribute("value", 0.f) == doctest::Approx(6.f));
+
+	// Simultaneous runtime shift to a disjoint range [20, 40] with cur_val = 30 must apply atomically.
+	min_val = 20.f;
+	max_val = 40.f;
+	cur_val = 30.f;
+	handle.DirtyAllVariables();
+	context->Update();
+	CHECK(cur_val == doctest::Approx(30.f));
+	CHECK(range->GetAttribute("value", 0.f) == doctest::Approx(30.f));
+
+	// Out-of-range value is still clamped cleanly into [min_val, max_val].
+	cur_val = 5.f;
+	handle.DirtyVariable("cur_val");
+	context->Update();
+	CHECK(cur_val == doctest::Approx(20.f));
+	CHECK(range->GetAttribute("value", 0.f) == doctest::Approx(20.f));
+
+	// Direct batched SetAttributes on a range input updates min/max/value atomically.
+	ElementAttributes batch;
+	batch["min"] = -10.f;
+	batch["max"] = 10.f;
+	batch["value"] = 0.f;
+	range->SetAttributes(batch);
+	CHECK(range->GetAttribute("value", -99.f) == doctest::Approx(0.f));
+
+	document->Close();
+	context->RemoveDataModel("range_model");
 	TestsShell::ShutdownShell();
 }

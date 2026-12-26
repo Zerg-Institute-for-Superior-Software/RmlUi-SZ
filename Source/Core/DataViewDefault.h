@@ -36,7 +36,9 @@ public:
 	DataViewAttribute(Element* element);
 	DataViewAttribute(Element* element, String override_attribute, int sort_offset);
 
+	bool Initialize(DataModel& model, Element* element, const String& expression, const String& modifier) override;
 	bool Update(DataModel& model) override;
+	AttributeEvalResult EvaluateAttributeUpdate(DataModel& model, Element*& out_element, String& out_name, String& out_value) override;
 };
 
 class DataViewAttributeIf final : public DataViewCommon {
@@ -56,6 +58,7 @@ public:
 	DataViewChecked(Element* element);
 
 	bool Update(DataModel& model) override;
+	bool RequiresPendingAttributeFlush() const override { return true; }
 };
 
 class DataViewStyle final : public DataViewCommon {
@@ -77,6 +80,7 @@ public:
 	DataViewRml(Element* element);
 
 	bool Update(DataModel& model) override;
+	bool RequiresPendingAttributeFlush() const override { return true; }
 
 private:
 	String previous_rml;
@@ -129,6 +133,7 @@ public:
 	bool Initialize(DataModel& model, Element* element, const String& expression, const String& modifier) override;
 
 	bool Update(DataModel& model) override;
+	bool RequiresPendingAttributeFlush() const override { return true; }
 
 	StringList GetVariableNameList() const override;
 

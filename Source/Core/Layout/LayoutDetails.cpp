@@ -10,6 +10,7 @@
 #include "FormattingContext.h"
 #include "LayoutEngine.h"
 #include "LayoutMeasureCache.h"
+#include "TableFormattingContext.h"
 #include <float.h>
 
 namespace Rml {
@@ -233,12 +234,7 @@ float LayoutDetails::GetShrinkToFitWidth(Element* element, Vector2f containing_b
 		return box.GetSize().x;
 	}
 
-	// Currently we don't support shrink-to-fit width for tables. Just return a zero-sized width.
 	const Style::Display display = element->GetDisplay();
-	if (display == Style::Display::Table || display == Style::Display::InlineTable)
-	{
-		return 0.f;
-	}
 
 	LayoutMeasureCache* measure_cache = LayoutMeasureCache::GetActiveCache();
 	float shrink_to_fit_width = 0.f;
@@ -260,6 +256,10 @@ float LayoutDetails::GetShrinkToFitWidth(Element* element, Vector2f containing_b
 		// A formatted flex container determines its shrink-to-fit width from its max-content size, so measure that
 		// directly instead of formatting the element first, which would repeat the same measurement.
 		shrink_to_fit_width = ClampToAvailableWidth(FlexFormattingContext::GetMaxContentSize(element).x);
+	}
+	else if (!element->IsReplaced() && (display == Style::Display::Table || display == Style::Display::InlineTable))
+	{
+		shrink_to_fit_width = ClampToAvailableWidth(TableFormattingContext::GetShrinkToFitWidth(element, containing_block));
 	}
 	else
 	{
@@ -451,7 +451,8 @@ void LayoutDetails::BuildBoxWidth(Box& box, const ComputedValues& computed, floa
 		// See CSS 2.1 section 10.3.7 for when this should be applied.
 		const bool shrink_to_fit = !replaced_element &&
 			((computed.float_() != Style::Float::None) || (absolutely_positioned && inset_auto) ||
-				(computed.display() == Style::Display::InlineBlock || computed.display() == Style::Display::InlineFlex));
+				(computed.display() == Style::Display::InlineBlock || computed.display() == Style::Display::InlineFlex ||
+					computed.display() == Style::Display::InlineTable));
 
 		if (!shrink_to_fit)
 		{

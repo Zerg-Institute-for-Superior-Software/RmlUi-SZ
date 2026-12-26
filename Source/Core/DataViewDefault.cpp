@@ -64,6 +64,45 @@ DataViewAttribute::DataViewAttribute(Element* element, String override_attribute
 	DataViewCommon(element, std::move(override_attribute), sort_offset)
 {}
 
+bool DataViewAttribute::Initialize(DataModel& model, Element* element, const String& expression_str, const String& in_modifier)
+{
+	if (!DataViewCommon::Initialize(model, element, expression_str, in_modifier))
+		return false;
+
+	// Defer <select>'s 'value' binding until after child views (such as <option data-for>) have updated.
+	if (element && GetModifier() == "value" && element->GetTagName() == "select")
+		SetPostChildren(true);
+
+	return true;
+}
+
+DataView::AttributeEvalResult DataViewAttribute::EvaluateAttributeUpdate(DataModel& model, Element*& out_element, String& out_name,
+	String& out_value)
+{
+	const String& attribute_name = GetModifier();
+	if (attribute_name == "class" || attribute_name == "style")
+		return AttributeEvalResult::NotBatchable;
+
+	Element* element = GetElement();
+	if (!element)
+		return AttributeEvalResult::Unchanged;
+
+	Variant variant;
+	DataExpressionInterface expr_interface(&model, element);
+	if (!GetExpression().Run(expr_interface, variant))
+		return AttributeEvalResult::Unchanged;
+
+	const String value = variant.Get<String>();
+	const Variant* attribute = element->GetAttribute(attribute_name);
+	if (attribute && attribute->Get<String>() == value)
+		return AttributeEvalResult::Unchanged;
+
+	out_element = element;
+	out_name = attribute_name;
+	out_value = value;
+	return AttributeEvalResult::Changed;
+}
+
 bool DataViewAttribute::Update(DataModel& model)
 {
 	RMLUI_ZoneScopedN("DataViewAttribute::Update");
@@ -549,6 +588,7 @@ bool DataViewFor::Update(DataModel& model)
 
 			RMLUI_ASSERT(i < (int)elements.size());
 		}
+		result = true;
 	}
 	else if (num_elements > size)
 	{
@@ -560,6 +600,7 @@ bool DataViewFor::Update(DataModel& model)
 			elements[i] = nullptr;
 		}
 		elements.resize(size);
+		result = true;
 	}
 
 	return result;

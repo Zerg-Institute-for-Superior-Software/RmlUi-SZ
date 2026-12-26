@@ -417,9 +417,6 @@ TEST_CASE("form.select.data-for")
 			CHECK(selectvalue_rml == "B");
 		}
 
-#if 0
-		// These are not supported now, we may want to add support later.
-
 		{
 			// Values: a c b d
 			std::swap(values[1], values[2]);
@@ -451,7 +448,6 @@ TEST_CASE("form.select.data-for")
 			CHECK(selected_index == 1);
 			CHECK(selectvalue_rml == "B");
 		}
-#endif
 
 		document->Close();
 	}
@@ -540,6 +536,132 @@ TEST_CASE("form.select.event.change")
 	CHECK(listener->num_events_processed == 3);
 
 	document->Close();
+
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("ElementFormControlSelect.data_for_initial_value_and_hidden_options")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	SUBCASE("data-for inside select populates options before data-attr-value and handles empty list (#511)")
+	{
+		struct Item {
+			String id;
+			String label;
+		};
+		Vector<Item> items = {{"a", "Alpha"}, {"b", "Beta"}, {"c", "Gamma"}};
+		String selected = "b";
+		int invalid_selection_events = 0;
+
+		DataModelConstructor constructor = context->CreateDataModel("select_for_model");
+		REQUIRE(constructor);
+		if (auto item_handle = constructor.RegisterStruct<Item>())
+		{
+			item_handle.RegisterMember("id", &Item::id);
+			item_handle.RegisterMember("label", &Item::label);
+		}
+		constructor.RegisterArray<Vector<Item>>();
+		constructor.Bind("items", &items);
+		constructor.Bind("selected", &selected);
+		constructor.BindEventCallback("on_change", [&](DataModelHandle, Event& ev, const VariantList&) {
+			if (auto* sel = rmlui_dynamic_cast<ElementFormControlSelect*>(ev.GetCurrentElement()))
+			{
+				if (sel->GetSelection() < 0)
+					invalid_selection_events++;
+			}
+		});
+		DataModelHandle handle = constructor.GetModelHandle();
+
+		static const String rml = R"(<rml><head><link type="text/rcss" href="/assets/rml.rcss"/></head><body>
+			<div data-model="select_for_model">
+				<select id="sel" data-attr-value="selected" data-event-change="on_change">
+					<option data-for="it : items" data-attr-value="it.id">{{ it.label }}</option>
+				</select>
+			</div>
+		</body></rml>)";
+
+		ElementDocument* doc = context->LoadDocumentFromMemory(rml);
+		REQUIRE(doc);
+		doc->Show();
+		context->Update();
+
+		auto* sel = rmlui_dynamic_cast<ElementFormControlSelect*>(doc->GetElementById("sel"));
+		REQUIRE(sel);
+		CHECK(sel->GetValue() == "b");
+		CHECK(sel->GetSelection() == 1);
+		CHECK(invalid_selection_events == 0);
+
+		// Emptying the array must not select the hidden <option data-for> prototype element.
+		items.clear();
+		handle.DirtyVariable("items");
+		context->Update();
+		CHECK(sel->GetSelection() == -1);
+
+		doc->Close();
+		context->RemoveDataModel("select_for_model");
+	}
+
+	SUBCASE("option honors inline style='display: none', RCSS display rules, and data-if (#801)")
+	{
+		bool show_cond = false;
+		DataModelConstructor constructor = context->CreateDataModel("select_hide_model");
+		REQUIRE(constructor);
+		constructor.Bind("show_cond", &show_cond);
+		DataModelHandle handle = constructor.GetModelHandle();
+
+		static const String rml = R"(<rml><head>
+			<link type="text/rcss" href="/assets/rml.rcss"/>
+			<style>
+				option.css_hidden { display: none; }
+			</style>
+		</head><body>
+			<div data-model="select_hide_model">
+				<select id="sel">
+					<option id="opt_inline" value="inline" style="display: none;">Inline Hidden</option>
+					<option id="opt_css" value="css" class="css_hidden">CSS Hidden</option>
+					<option id="opt_if" value="if" data-if="show_cond">Conditional</option>
+					<option id="opt_vis" value="vis">Visible</option>
+				</select>
+			</div>
+		</body></rml>)";
+
+		ElementDocument* doc = context->LoadDocumentFromMemory(rml);
+		REQUIRE(doc);
+		doc->Show();
+		context->Update();
+
+		auto* sel = rmlui_dynamic_cast<ElementFormControlSelect*>(doc->GetElementById("sel"));
+		REQUIRE(sel);
+		REQUIRE(sel->GetNumOptions() == 4);
+
+		Element* opt_inline = sel->GetOption(0);
+		Element* opt_css = sel->GetOption(1);
+		Element* opt_if = sel->GetOption(2);
+		Element* opt_vis = sel->GetOption(3);
+
+		CHECK(opt_inline->GetDisplay() == Style::Display::None);
+		CHECK(opt_css->GetDisplay() == Style::Display::None);
+		CHECK(opt_if->GetDisplay() == Style::Display::None);
+		CHECK(opt_vis->GetDisplay() == Style::Display::Block);
+		// Default fallback selection should prefer the first visible option over hidden leading options.
+		CHECK(sel->GetValue() == "vis");
+
+		// Toggling data-if restores default display: block cleanly and hides again on false.
+		show_cond = true;
+		handle.DirtyVariable("show_cond");
+		context->Update();
+		CHECK(opt_if->GetDisplay() == Style::Display::Block);
+
+		show_cond = false;
+		handle.DirtyVariable("show_cond");
+		context->Update();
+		CHECK(opt_if->GetDisplay() == Style::Display::None);
+
+		doc->Close();
+		context->RemoveDataModel("select_hide_model");
+	}
 
 	TestsShell::ShutdownShell();
 }

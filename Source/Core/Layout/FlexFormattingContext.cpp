@@ -2,6 +2,7 @@
 #include "../../../Include/RmlUi/Core/ComputedValues.h"
 #include "../../../Include/RmlUi/Core/Element.h"
 #include "../../../Include/RmlUi/Core/ElementScroll.h"
+#include "../../../Include/RmlUi/Core/ElementText.h"
 #include "../../../Include/RmlUi/Core/Profiling.h"
 #include "../../../Include/RmlUi/Core/Types.h"
 #include "ContainerBox.h"
@@ -298,6 +299,21 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 		if (computed.display() == Style::Display::None)
 		{
 			continue;
+		}
+		else if (auto* text_element = rmlui_dynamic_cast<ElementText*>(element))
+		{
+			// Per CSS Flexbox §4, direct text nodes containing only collapsible whitespace do not generate flex items.
+			const String& text = text_element->GetText();
+			const Style::WhiteSpace ws = computed.white_space();
+			const bool collapses_whitespace =
+				(ws == Style::WhiteSpace::Normal || ws == Style::WhiteSpace::Nowrap || ws == Style::WhiteSpace::Preline);
+			const bool is_empty_or_collapsible_ws = text.empty() ||
+				(collapses_whitespace && std::all_of(text.begin(), text.end(), [](char c) { return StringUtilities::IsWhitespace(c); }));
+			if (is_empty_or_collapsible_ws)
+			{
+				text_element->ClearLines();
+				continue;
+			}
 		}
 		else if (computed.position() == Style::Position::Absolute || computed.position() == Style::Position::Fixed)
 		{

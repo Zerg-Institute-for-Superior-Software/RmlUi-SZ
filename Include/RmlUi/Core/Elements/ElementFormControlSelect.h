@@ -72,6 +72,9 @@ public:
 	/// Check whether the select box is opened or not.
 	bool IsSelectBoxVisible();
 
+	/// Returns the internal selectbox element containing the option elements.
+	Element* GetSelectBoxElement() const;
+
 	void GetInnerRML(String& content, const GetRMLConfig& config) const override;
 
 protected:

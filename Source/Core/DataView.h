@@ -50,6 +50,21 @@ public:
 	// Returns true if the update resulted in a document change.
 	virtual bool Update(DataModel& model) = 0;
 
+	// Result of evaluating an attribute-only view for per-element batching in DataViews::Update.
+	enum class AttributeEvalResult : uint8_t { NotBatchable, Unchanged, Changed };
+
+	// Optional hook allowing attribute views to accumulate into a single Element::SetAttributes() batch.
+	virtual AttributeEvalResult EvaluateAttributeUpdate(DataModel& /*model*/, Element*& /*out_element*/, String& /*out_name*/, String& /*out_value*/)
+	{
+		return AttributeEvalResult::NotBatchable;
+	}
+
+	// Returns true if this view should run after normal descendant views (e.g. <select> value after <option data-for>).
+	bool IsPostChildren() const { return post_children; }
+
+	// Returns true if pending batched attributes must be flushed before this view runs.
+	virtual bool RequiresPendingAttributeFlush() const { return false; }
+
 	// Returns the list of data variable name(s) which can modify this view.
 	virtual StringList GetVariableNameList() const = 0;
 
@@ -69,9 +84,12 @@ protected:
 	//            data view at the same tree depth, negative numbers are updated first.
 	DataView(Element* element, int sort_offset);
 
+	void SetPostChildren(bool value = true) { post_children = value; }
+
 private:
 	ObserverPtr<Element> attached_element;
 	int sort_order;
+	bool post_children = false;
 };
 
 class DataViews : NonCopyMoveable {

@@ -19,6 +19,8 @@ class TableFormattingContext final : public FormattingContext {
 public:
 	static UniquePtr<LayoutBox> Format(ContainerBox* parent_container, Element* element, const Box* override_initial_box);
 
+	static float GetShrinkToFitWidth(Element* element_table, Vector2f containing_block);
+
 private:
 	TableFormattingContext() = default;
 
@@ -56,6 +58,7 @@ private:
 	TableGrid grid;
 
 	bool table_auto_height = false;
+	bool table_shrink_to_fit = false;
 	Vector2f table_min_size, table_max_size;
 	Vector2f table_gap;
 	Vector2f table_content_offset;

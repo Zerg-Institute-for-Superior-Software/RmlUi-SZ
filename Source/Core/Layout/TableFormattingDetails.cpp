@@ -484,7 +484,7 @@ void TracksSizing::ResolveFlexibleSize()
 		RMLUI_ASSERT(metric.sizing_mode == TrackSizingMode::Fixed || metric.sizing_mode == TrackSizingMode::Flexible);
 
 		sum_fixed_spacing += metric.column_padding_border_a + metric.column_padding_border_b;
-		sum_fixed_spacing += metric.group_padding_border_a + metric.group_padding_border_a;
+		sum_fixed_spacing += metric.group_padding_border_a + metric.group_padding_border_b;
 		sum_fixed_spacing += metric.sum_margin_a + metric.sum_margin_b;
 	}
 

@@ -6,6 +6,7 @@
 #include "../../Include/RmlUi/Core/ElementInstancer.h"
 #include "../../Include/RmlUi/Core/ElementScroll.h"
 #include "../../Include/RmlUi/Core/ElementUtilities.h"
+#include "../../Include/RmlUi/Core/Elements/ElementFormControlSelect.h"
 #include "../../Include/RmlUi/Core/Factory.h"
 #include "../../Include/RmlUi/Core/Math.h"
 #include "../../Include/RmlUi/Core/Profiling.h"
@@ -331,7 +332,14 @@ ElementPtr Element::Clone() const
 void Element::SetClass(const String& class_name, bool activate)
 {
 	if (meta->style.SetClass(class_name, activate))
+	{
+		const String class_names = meta->style.GetClassNames();
+		if (class_names.empty())
+			attributes.erase("class");
+		else
+			attributes["class"] = class_names;
 		DirtyDefinition(DirtyNodes::SelfAndSiblings);
+	}
 }
 
 bool Element::IsClassSet(const String& class_name) const
@@ -1608,13 +1616,29 @@ void Element::GetElementsByClassName(ElementList& elements, const String& class_
 	return ElementUtilities::GetElementsByClassName(elements, this, class_name);
 }
 
+static Element* QuerySelectorMatchChildren(const StyleSheetNodeListRaw& nodes, Element* container, Element* scope);
+
 static Element* QuerySelectorMatchRecursive(const StyleSheetNodeListRaw& nodes, Element* element, Element* scope)
 {
-	const int num_children = element->GetNumChildren();
+	if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
+	{
+		if (Element* select_box = select->GetSelectBoxElement())
+		{
+			if (Element* match = QuerySelectorMatchChildren(nodes, select_box, scope))
+				return match;
+		}
+	}
+
+	return QuerySelectorMatchChildren(nodes, element, scope);
+}
+
+static Element* QuerySelectorMatchChildren(const StyleSheetNodeListRaw& nodes, Element* container, Element* scope)
+{
+	const int num_children = container->GetNumChildren();
 
 	for (int i = 0; i < num_children; i++)
 	{
-		Element* child = element->GetChild(i);
+		Element* child = container->GetChild(i);
 		if (child->GetTagName() == "#text")
 			continue;
 
@@ -1632,13 +1656,26 @@ static Element* QuerySelectorMatchRecursive(const StyleSheetNodeListRaw& nodes, 
 	return nullptr;
 }
 
+static void QuerySelectorAllMatchChildren(ElementList& matching_elements, const StyleSheetNodeListRaw& nodes, Element* container, Element* scope);
+
 static void QuerySelectorAllMatchRecursive(ElementList& matching_elements, const StyleSheetNodeListRaw& nodes, Element* element, Element* scope)
 {
-	const int num_children = element->GetNumChildren();
+	if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
+	{
+		if (Element* select_box = select->GetSelectBoxElement())
+			QuerySelectorAllMatchChildren(matching_elements, nodes, select_box, scope);
+	}
+
+	QuerySelectorAllMatchChildren(matching_elements, nodes, element, scope);
+}
+
+static void QuerySelectorAllMatchChildren(ElementList& matching_elements, const StyleSheetNodeListRaw& nodes, Element* container, Element* scope)
+{
+	const int num_children = container->GetNumChildren();
 
 	for (int i = 0; i < num_children; i++)
 	{
-		Element* child = element->GetChild(i);
+		Element* child = container->GetChild(i);
 		if (child->GetTagName() == "#text")
 			continue;
 
@@ -2243,7 +2280,7 @@ void Element::GetRML(String& content, const GetRMLConfig& config)
 	if (!class_names.empty())
 	{
 		content += " class=\"";
-		content += class_names;
+		content += StringUtilities::EncodeRml(class_names);
 		content += '\"';
 	}
 
@@ -2554,7 +2591,8 @@ void Element::BuildLocalStackingContext()
 
 void Element::AddChildrenToStackingContext(Vector<StackingContextChild>& stacking_children)
 {
-	bool is_flex_container = (GetDisplay() == Style::Display::Flex);
+	const Style::Display display = GetDisplay();
+	const bool is_flex_container = (display == Style::Display::Flex || display == Style::Display::InlineFlex);
 	const int num_children = (int)children.size();
 	for (int i = 0; i < num_children; ++i)
 	{

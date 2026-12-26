@@ -5,6 +5,7 @@
 #include "../../Include/RmlUi/Core/DecorationTypes.h"
 #include "../../Include/RmlUi/Core/Element.h"
 #include "../../Include/RmlUi/Core/ElementScroll.h"
+#include "../../Include/RmlUi/Core/Elements/ElementFormControlSelect.h"
 #include "../../Include/RmlUi/Core/Factory.h"
 #include "../../Include/RmlUi/Core/FontEngineInterface.h"
 #include "../../Include/RmlUi/Core/Math.h"
@@ -21,6 +22,20 @@
 #include <limits>
 
 namespace Rml {
+
+static void PushLogicalChildren(Queue<Element*>& search_queue, Element* element)
+{
+	if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
+	{
+		if (Element* select_box = select->GetSelectBoxElement())
+		{
+			for (int i = 0; i < select_box->GetNumChildren(); i++)
+				search_queue.push(select_box->GetChild(i));
+		}
+	}
+	for (int i = 0; i < element->GetNumChildren(); i++)
+		search_queue.push(element->GetChild(i));
+}
 
 Element* ElementUtilities::GetElementById(Element* root_element, const String& id)
 {
@@ -40,8 +55,7 @@ Element* ElementUtilities::GetElementById(Element* root_element, const String& i
 		}
 
 		// Add all children to search
-		for (int i = 0; i < element->GetNumChildren(); i++)
-			search_queue.push(element->GetChild(i));
+		PushLogicalChildren(search_queue, element);
 	}
 
 	return nullptr;
@@ -52,8 +66,7 @@ void ElementUtilities::GetElementsByTagName(ElementList& elements, Element* root
 	// Breadth first search on elements for the corresponding id
 	typedef Queue<Element*> SearchQueue;
 	SearchQueue search_queue;
-	for (int i = 0; i < root_element->GetNumChildren(); ++i)
-		search_queue.push(root_element->GetChild(i));
+	PushLogicalChildren(search_queue, root_element);
 
 	while (!search_queue.empty())
 	{
@@ -66,8 +79,7 @@ void ElementUtilities::GetElementsByTagName(ElementList& elements, Element* root
 		if (stop_tag.empty() || element->GetTagName() != stop_tag)
 		{
 			// Add all children to search.
-			for (int i = 0; i < element->GetNumChildren(); i++)
-				search_queue.push(element->GetChild(i));
+			PushLogicalChildren(search_queue, element);
 		}
 	}
 }
@@ -77,8 +89,7 @@ void ElementUtilities::GetElementsByClassName(ElementList& elements, Element* ro
 	// Breadth first search on elements for the corresponding id
 	typedef Queue<Element*> SearchQueue;
 	SearchQueue search_queue;
-	for (int i = 0; i < root_element->GetNumChildren(); ++i)
-		search_queue.push(root_element->GetChild(i));
+	PushLogicalChildren(search_queue, root_element);
 
 	while (!search_queue.empty())
 	{
@@ -89,8 +100,7 @@ void ElementUtilities::GetElementsByClassName(ElementList& elements, Element* ro
 			elements.push_back(element);
 
 		// Add all children to search.
-		for (int i = 0; i < element->GetNumChildren(); i++)
-			search_queue.push(element->GetChild(i));
+		PushLogicalChildren(search_queue, element);
 	}
 }
 

@@ -49,6 +49,9 @@ public:
 	void SetMaxValue(float max_value);
 	/// Sets the slider's value increment.
 	void SetStep(float step);
+	/// Atomically updates any combination of min, max, step, and value attributes without intermediate clamping.
+	void SetRangeParameters(bool has_min, float new_min, bool has_max, float new_max, bool has_step, float new_step, bool has_value,
+		float target_value);
 
 	/// Formats the slider's elements.
 	void FormatElements();

@@ -3,6 +3,7 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementText.h>
 #include <doctest.h>
 
 using namespace Rml;
@@ -596,6 +597,93 @@ TEST_CASE("FlexFormatting.deeply_nested_measure_cache")
 	REQUIRE(outer);
 	// Outer row container has auto width (fills body = 800px minus its own 2px padding) and auto height = leaf(20) + 15 inner 2px paddings.
 	CHECK(outer->GetBox().GetSize().y == doctest::Approx(20.f + float(depth - 1) * 2.f));
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("FlexFormatting.direct_text_nodes")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	static const String rml = R"(<rml><head>
+		<link type="text/rcss" href="/assets/rml.rcss"/>
+		<style>
+			body { font-family: LatoLatin; font-size: 16px; width: 600px; height: 400px; }
+			.flex_row { display: flex; flex-direction: row; padding: 6px; width: 300px; }
+			.flex_narrow { display: flex; flex-direction: row; width: 70px; text-align: center; }
+			.flex_inline { display: inline-flex; padding: 4px; }
+			.flex_gap { display: flex; flex-direction: row; gap: 20px; width: 300px; }
+			.pill { width: 40px; height: 20px; }
+		</style>
+	</head><body>
+		<div class="flex_row" id="direct">Hello Flex World</div>
+		<div class="flex_row" id="wrapped"><span id="wrap_span">Hello Flex World</span></div>
+		<div class="flex_narrow" id="narrow_direct">Alpha Beta Gamma</div>
+		<div class="flex_narrow" id="narrow_wrapped"><span>Alpha Beta Gamma</span></div>
+		<div class="flex_inline" id="inline_direct">Inline Flex Text</div>
+		<div class="flex_inline" id="inline_wrapped"><span>Inline Flex Text</span></div>
+		<div class="flex_gap" id="gap_box"><div class="pill" id="p1"/>   <div class="pill" id="p2"/></div>
+	</body></rml>)";
+
+	ElementDocument* document = context->LoadDocumentFromMemory(rml);
+	REQUIRE(document);
+	document->Show();
+	TestsShell::RenderLoop();
+
+	// Single-line direct text node matches wrapped <span> box dimensions AND exact screen baseline position.
+	Element* direct = document->GetElementById("direct");
+	Element* wrapped = document->GetElementById("wrapped");
+	REQUIRE(direct);
+	REQUIRE(wrapped);
+	CHECK(direct->GetBox().GetSize().y == doctest::Approx(wrapped->GetBox().GetSize().y));
+	CHECK(direct->GetBox().GetSize().y > 0.f);
+
+	auto* direct_text = rmlui_dynamic_cast<ElementText*>(direct->GetFirstChild());
+	auto* wrapped_text = rmlui_dynamic_cast<ElementText*>(wrapped->GetFirstChild()->GetFirstChild());
+	REQUIRE(direct_text);
+	REQUIRE(wrapped_text);
+	REQUIRE(direct_text->GetLines().size() == 1);
+	REQUIRE(wrapped_text->GetLines().size() == 1);
+	CHECK(direct_text->GetBox().GetSize().x == doctest::Approx(wrapped_text->GetParentNode()->GetBox().GetSize().x));
+	CHECK(direct_text->GetBox().GetSize().y == doctest::Approx(wrapped_text->GetParentNode()->GetBox().GetSize().y));
+	// Baseline relative to container top must match wrapped <span> bit-for-bit (regression check against PR #940 shift bug).
+	const Vector2f direct_baseline = (direct_text->GetAbsoluteOffset() + direct_text->GetLines()[0].position) - direct->GetAbsoluteOffset();
+	const Vector2f wrapped_baseline = (wrapped_text->GetAbsoluteOffset() + wrapped_text->GetLines()[0].position) - wrapped->GetAbsoluteOffset();
+	CHECK(direct_baseline.x == doctest::Approx(wrapped_baseline.x));
+	CHECK(direct_baseline.y == doctest::Approx(wrapped_baseline.y));
+
+	// Multi-line wrapping + text-align: center matches wrapped <span> on every line.
+	Element* narrow_direct = document->GetElementById("narrow_direct");
+	Element* narrow_wrapped = document->GetElementById("narrow_wrapped");
+	auto* narrow_d_text = rmlui_dynamic_cast<ElementText*>(narrow_direct->GetFirstChild());
+	auto* narrow_w_text = rmlui_dynamic_cast<ElementText*>(narrow_wrapped->GetFirstChild()->GetFirstChild());
+	REQUIRE(narrow_d_text);
+	REQUIRE(narrow_w_text);
+	CHECK(narrow_d_text->GetLines().size() >= 2);
+	REQUIRE(narrow_d_text->GetLines().size() == narrow_w_text->GetLines().size());
+	for (size_t i = 0; i < narrow_d_text->GetLines().size(); i++)
+	{
+		const Vector2f d_pos = (narrow_d_text->GetAbsoluteOffset() + narrow_d_text->GetLines()[i].position) - narrow_direct->GetAbsoluteOffset();
+		const Vector2f w_pos = (narrow_w_text->GetAbsoluteOffset() + narrow_w_text->GetLines()[i].position) - narrow_wrapped->GetAbsoluteOffset();
+		CHECK(d_pos.x == doctest::Approx(w_pos.x));
+		CHECK(d_pos.y == doctest::Approx(w_pos.y));
+	}
+
+	// inline-flex shrink-to-fit width and height with direct text match wrapped <span>.
+	Element* inline_direct = document->GetElementById("inline_direct");
+	Element* inline_wrapped = document->GetElementById("inline_wrapped");
+	CHECK(inline_direct->GetBox().GetSize().x == doctest::Approx(inline_wrapped->GetBox().GetSize().x));
+	CHECK(inline_direct->GetBox().GetSize().y == doctest::Approx(inline_wrapped->GetBox().GetSize().y));
+	CHECK(inline_direct->GetBox().GetSize().x > 40.f);
+
+	// Whitespace-only direct text between flex items must not generate a phantom flex item or extra gap.
+	Element* p1 = document->GetElementById("p1");
+	Element* p2 = document->GetElementById("p2");
+	REQUIRE(p1);
+	REQUIRE(p2);
+	CHECK(p2->GetAbsoluteLeft() - p1->GetAbsoluteLeft() == doctest::Approx(60.f)); // 40px pill + 20px single gap
 
 	document->Close();
 	TestsShell::ShutdownShell();

@@ -207,6 +207,40 @@ void WidgetSlider::SetStep(float _step)
 	step = _step;
 }
 
+void WidgetSlider::SetRangeParameters(bool has_min, float new_min, bool has_max, float new_max, bool has_step, float new_step, bool has_value,
+	float target_value)
+{
+	const float old_value = value;
+	bool range_changed = false;
+
+	if (has_step && new_step != 0.0f)
+		step = new_step;
+
+	if (has_min && new_min != min_value)
+	{
+		min_value = new_min;
+		range_changed = true;
+	}
+
+	if (has_max && new_max != max_value)
+	{
+		max_value = new_max;
+		range_changed = true;
+	}
+
+	if (has_value)
+	{
+		const float num_steps = (target_value - min_value) / step;
+		const float new_value = min_value + Math::Round(num_steps) * step;
+		if (new_value != old_value || range_changed)
+			SetBarPosition(SetValueInternal(new_value, new_value != old_value));
+	}
+	else if (range_changed)
+	{
+		SetBarPosition(SetValueInternal(value, false));
+	}
+}
+
 void WidgetSlider::FormatElements()
 {
 	RMLUI_ZoneScopedNC("RangeOnResize", 0x228044);

@@ -164,6 +164,9 @@ public:
 	/// Make an iterator for all properties including custom and shorthand properties.
 	UniquePtr<AllPropertiesIterator> IterateAll(Element* filter_inherited_by) const;
 
+	void SetDefaultDisplay(Style::Display display);
+	Style::Display GetDefaultDisplay() const { return default_display; }
+
 	static void Initialize();
 	static void Shutdown();
 
@@ -241,6 +244,9 @@ private:
 	UnorderedSet<ShorthandId> dirty_var_shorthands;
 	// Custom properties referenced by active @keyframes declarations; lazily allocated only when used.
 	UniquePtr<SmallUnorderedSet<String>> animation_variable_dependencies;
+
+	// Implicit element-type display fallback (e.g. 'block' for <option>), overridden by any RCSS or inline display rule.
+	Style::Display default_display = Style::Display::Inline;
 };
 
 } // namespace Rml

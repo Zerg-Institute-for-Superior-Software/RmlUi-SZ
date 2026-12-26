@@ -344,6 +344,40 @@ TEST_CASE("Element")
 		CHECK(inner_rml == R"(<div style="cursor: x&lt;y;">This is a <span style="font-weight: bold;">sample</span>.</div>)");
 	}
 
+	SUBCASE("SetClass_attribute_sync_and_encoding")
+	{
+		div->SetClass("alpha", true);
+		CHECK(div->GetClassNames() == "alpha");
+		CHECK(div->GetAttribute<String>("class", "") == "alpha");
+		CHECK(div->Matches("[class~=alpha]"));
+		CHECK(document->GetInnerRML().find(R"(class="alpha")") != String::npos);
+
+		div->SetClass("beta", true);
+		CHECK(div->GetClassNames() == "alpha beta");
+		CHECK(div->GetAttribute<String>("class", "") == "alpha beta");
+		CHECK(div->Matches("[class~=beta]"));
+
+		// Empty class name is ignored and does not produce stray whitespace.
+		div->SetClass("", true);
+		CHECK(div->GetClassNames() == "alpha beta");
+
+		// Duplicate tokens in SetClassNames are deduplicated so removing once fully clears them.
+		div->SetClassNames("dup keep dup");
+		CHECK(div->GetClassNames() == "dup keep");
+		div->SetClass("dup", false);
+		CHECK(div->GetClassNames() == "keep");
+		CHECK(!div->IsClassSet("dup"));
+
+		// Removing the 'class' attribute clears classes set via SetClass.
+		div->RemoveAttribute("class");
+		CHECK(div->GetClassNames().empty());
+		CHECK(!div->HasAttribute("class"));
+
+		// Special characters in class names are RML-encoded in GetInnerRML().
+		div->SetClass("a<b", true);
+		CHECK(document->GetInnerRML().find(R"(class="a&lt;b")") != String::npos);
+	}
+
 	SUBCASE("InsertBefore")
 	{
 		String inner_rml;
