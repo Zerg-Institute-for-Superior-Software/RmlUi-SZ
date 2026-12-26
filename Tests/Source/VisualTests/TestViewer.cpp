@@ -110,7 +110,8 @@ TestViewer::~TestViewer()
 static Rml::String LoadFile(const String& file_path)
 {
 	String result;
-	Rml::GetFileInterface()->LoadFile(file_path, result);
+	if (!Rml::GetFileInterface()->LoadFile(file_path, result))
+		result.clear();
 	return result;
 }
 
