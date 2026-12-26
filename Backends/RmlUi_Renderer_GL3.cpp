@@ -892,6 +892,7 @@ void RenderInterface_GL3::BeginFrame()
 	UseProgram(ProgramId::None);
 	program_transform_dirty.set();
 	scissor_state = Rml::Rectanglei::MakeInvalid();
+	clip_mask_enabled = true;
 
 	Gfx::CheckGLError("BeginFrame");
 }
@@ -1119,6 +1120,7 @@ void RenderInterface_GL3::SetScissorRegion(Rml::Rectanglei region)
 
 void RenderInterface_GL3::EnableClipMask(bool enable)
 {
+	clip_mask_enabled = enable;
 	if (enable)
 		glEnable(GL_STENCIL_TEST);
 	else
@@ -1686,11 +1688,26 @@ void RenderInterface_GL3::BlitLayerToPostprocessPrimary(Rml::LayerHandle layer_h
 {
 	const Gfx::FramebufferData& source = render_layers.GetLayer(layer_handle);
 	const Gfx::FramebufferData& destination = render_layers.GetPostprocessPrimary();
+
+	int x0 = 0;
+	int y0 = 0;
+	int x1 = source.width;
+	int y1 = source.height;
+	if (scissor_state.Valid())
+	{
+		x0 = Rml::Math::Clamp(scissor_state.Left(), 0, source.width);
+		x1 = Rml::Math::Clamp(scissor_state.Right(), x0, source.width);
+		y0 = Rml::Math::Clamp(source.height - scissor_state.Bottom(), 0, source.height);
+		y1 = Rml::Math::Clamp(source.height - scissor_state.Top(), y0, source.height);
+		if (x1 <= x0 || y1 <= y0)
+			return;
+	}
+
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, source.framebuffer);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, destination.framebuffer);
 
-	// Blit and resolve MSAA. Any active scissor state will restrict the size of the blit region.
-	glBlitFramebuffer(0, 0, source.width, source.height, 0, 0, destination.width, destination.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	// Blit and resolve MSAA strictly within the active scissor region to minimize tiled-GPU bandwidth.
+	glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 }
 
 void RenderInterface_GL3::RenderFilters(Rml::Span<const Rml::CompiledFilterHandle> filter_handles)
@@ -1824,7 +1841,8 @@ Rml::LayerHandle RenderInterface_GL3::PushLayer()
 	const Rml::LayerHandle layer_handle = render_layers.PushLayer();
 
 	glBindFramebuffer(GL_FRAMEBUFFER, render_layers.GetLayer(layer_handle).framebuffer);
-	glClear(GL_COLOR_BUFFER_BIT);
+	if (!scissor_state.Valid() || (scissor_state.Width() > 0 && scissor_state.Height() > 0))
+		glClear(GL_COLOR_BUFFER_BIT);
 
 	return layer_handle;
 }
@@ -1834,9 +1852,39 @@ void RenderInterface_GL3::CompositeLayers(Rml::LayerHandle source_handle, Rml::L
 {
 	using Rml::BlendMode;
 
+	if (scissor_state.Valid() && (scissor_state.Width() <= 0 || scissor_state.Height() <= 0))
+		return;
+
+	// Fast path for direct opaque layer replacement without filters or stencil clip masks: avoid bouncing through
+	// the intermediate postprocess framebuffer and fullscreen passthrough draw.
+	if (blend_mode == BlendMode::Replace && filters.empty() && !clip_mask_enabled && source_handle != destination_handle)
+	{
+		const Gfx::FramebufferData& source = render_layers.GetLayer(source_handle);
+		const Gfx::FramebufferData& destination = render_layers.GetLayer(destination_handle);
+		int x0 = 0;
+		int y0 = 0;
+		int x1 = source.width;
+		int y1 = source.height;
+		if (scissor_state.Valid())
+		{
+			x0 = Rml::Math::Clamp(scissor_state.Left(), 0, source.width);
+			x1 = Rml::Math::Clamp(scissor_state.Right(), x0, source.width);
+			y0 = Rml::Math::Clamp(source.height - scissor_state.Bottom(), 0, source.height);
+			y1 = Rml::Math::Clamp(source.height - scissor_state.Top(), y0, source.height);
+		}
+		if (x1 > x0 && y1 > y0)
+		{
+			glBindFramebuffer(GL_READ_FRAMEBUFFER, source.framebuffer);
+			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, destination.framebuffer);
+			glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, render_layers.GetTopLayer().framebuffer);
+		Gfx::CheckGLError("CompositeLayers");
+		return;
+	}
+
 	// Blit source layer to postprocessing buffer. Do this regardless of whether we actually have any filters to be
 	// applied, because we need to resolve the multi-sampled framebuffer in any case.
-	// @performance If we have BlendMode::Replace and no filters or mask then we can just blit directly to the destination.
 	BlitLayerToPostprocessPrimary(source_handle);
 
 	// Render the filters, the PostprocessPrimary framebuffer is used for both input and output.
@@ -1864,6 +1912,15 @@ void RenderInterface_GL3::CompositeLayers(Rml::LayerHandle source_handle, Rml::L
 
 void RenderInterface_GL3::PopLayer()
 {
+#if defined(RMLUI_PLATFORM_EMSCRIPTEN) || defined(__ANDROID__)
+	// Inform tiled GPUs (GLES 3 / WebGL 2) that the popped transient offscreen layer does not need to be written back to RAM.
+	if (render_layers.GetTopLayerHandle() > 0)
+	{
+		glBindFramebuffer(GL_FRAMEBUFFER, render_layers.GetTopLayer().framebuffer);
+		const GLenum color_attachment = GL_COLOR_ATTACHMENT0;
+		glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &color_attachment);
+	}
+#endif
 	render_layers.PopLayer();
 	glBindFramebuffer(GL_FRAMEBUFFER, render_layers.GetTopLayer().framebuffer);
 }

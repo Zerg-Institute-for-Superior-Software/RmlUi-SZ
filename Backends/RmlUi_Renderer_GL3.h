@@ -99,6 +99,7 @@ private:
 
 	ProgramId active_program = {};
 	Rml::Rectanglei scissor_state;
+	bool clip_mask_enabled = false;
 
 	int viewport_width = 0;
 	int viewport_height = 0;

@@ -218,6 +218,62 @@ bool ElementUtilities::SetClippingRegion(Element* element, bool force_clip_self)
 
 	RenderManager& render_manager = context->GetRenderManager();
 
+	// Fast path: when clipping is inherited normally (clip: auto, !force_clip_self), peel off non-clipping offset
+	// parents and reuse the cached clip region for the nearest clipping ancestor. All siblings and non-clipping
+	// descendants inside a scroll container resolve to the same anchor in O(1) without walking the ancestor chain
+	// or re-allocating ClipMaskGeometryList.
+	if (!force_clip_self && element->GetComputedValues().clip() == Style::Clip::Type::Auto)
+	{
+		Element* clip_anchor = element->GetOffsetParent();
+		while (clip_anchor)
+		{
+			const ComputedValues& anchor_computed = clip_anchor->GetComputedValues();
+			if (anchor_computed.overflow_x() != Style::Overflow::Visible || anchor_computed.overflow_y() != Style::Overflow::Visible ||
+				!(anchor_computed.clip() == Style::Clip::Type::Auto))
+				break;
+			clip_anchor = clip_anchor->GetOffsetParent();
+		}
+
+		auto& cache = render_manager.clip_cache;
+		if (cache.valid && cache.anchor == clip_anchor)
+		{
+			if (cache.applied_version != render_manager.clip_state_version)
+			{
+				if (cache.scissoring_enabled)
+					render_manager.SetScissorRegion(cache.clip_region);
+				else
+					render_manager.DisableScissorRegion();
+
+				if (cache.clip_mask_list.empty())
+					render_manager.DisableClipMask();
+				else
+					render_manager.SetClipMask(cache.clip_mask_list);
+
+				cache.applied_version = render_manager.clip_state_version;
+			}
+			return true;
+		}
+
+		cache.clip_mask_list.clear();
+		cache.clip_region = Rectanglei::MakeInvalid();
+		cache.scissoring_enabled = GetClippingRegion(element, cache.clip_region, &cache.clip_mask_list, false);
+		cache.anchor = clip_anchor;
+		cache.valid = true;
+
+		if (cache.scissoring_enabled)
+			render_manager.SetScissorRegion(cache.clip_region);
+		else
+			render_manager.DisableScissorRegion();
+
+		if (cache.clip_mask_list.empty())
+			render_manager.DisableClipMask();
+		else
+			render_manager.SetClipMask(cache.clip_mask_list);
+
+		cache.applied_version = render_manager.clip_state_version;
+		return true;
+	}
+
 	Rectanglei clip_region;
 	ClipMaskGeometryList clip_mask_list;
 

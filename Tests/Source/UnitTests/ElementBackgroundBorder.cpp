@@ -89,6 +89,22 @@ TEST_CASE("ElementBackgroundBorder.render_stats")
 	context->Update();
 	context->Render();
 
+	// Offscreen rows are lazily culled on the first frame, so scrolling down reveals and compiles newly visible
+	// rows at most once; verify a subsequent full scroll sweep incurs zero geometry recompilations.
+	CHECK(render_interface->GetCounters().compile_geometry <= size_t(num_rows));
+	render_interface->Reset();
+
+	for (int i = 1; i < 50; i++)
+	{
+		wrapper->SetScrollTop(1.3333f * float(i));
+		context->Update();
+		context->Render();
+	}
+
+	wrapper->SetScrollTop(FLT_MAX);
+	context->Update();
+	context->Render();
+
 	// Ensure that we have no unnecessary compile geometry commands. The geometry for the background-border should not
 	// change in size as long as scrolling occurs in integer increments.
 	CHECK(render_interface->GetCounters().compile_geometry == 0);

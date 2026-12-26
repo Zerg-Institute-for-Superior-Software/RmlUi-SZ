@@ -52,11 +52,21 @@ void RenderManager::PrepareRender(Vector2i dimensions)
 #endif
 
 	SetViewport(dimensions);
+	frame_stats = {};
+	layer_bounds_stack.clear();
+	clip_mask_dirty = false;
+	clip_mask_currently_enabled = false;
+	is_identity_transform = true;
+	InvalidateClipCache();
 }
 
 void RenderManager::SetViewport(Vector2i dimensions)
 {
-	viewport_dimensions = dimensions;
+	if (viewport_dimensions != dimensions)
+	{
+		viewport_dimensions = dimensions;
+		InvalidateClipCache();
+	}
 }
 
 Vector2i RenderManager::GetViewport() const
@@ -108,7 +118,11 @@ void RenderManager::SetScissorRegion(Rectanglei new_region)
 			render_interface->SetScissorRegion(new_region);
 	}
 
-	state.scissor_region = new_region;
+	if (new_region != state.scissor_region)
+	{
+		state.scissor_region = new_region;
+		clip_state_version += 1;
+	}
 }
 
 Rectanglei RenderManager::GetScissorRegion() const
@@ -116,50 +130,107 @@ Rectanglei RenderManager::GetScissorRegion() const
 	return state.scissor_region;
 }
 
+Rectanglei RenderManager::GetEffectiveClipRegion() const
+{
+	if (state.scissor_region.Valid())
+		return state.scissor_region;
+	return Rectanglei::FromSize(viewport_dimensions);
+}
+
+bool RenderManager::IsScissorEmpty() const
+{
+	if (viewport_dimensions.x <= 0 || viewport_dimensions.y <= 0)
+		return true;
+	return state.scissor_region.Valid() && (state.scissor_region.Width() <= 0 || state.scissor_region.Height() <= 0);
+}
+
 void RenderManager::DisableClipMask()
 {
 	if (!state.clip_mask_list.empty())
 	{
+		if (clip_mask_dirty)
+			frame_stats.skipped_clip_masks += 1;
 		state.clip_mask_list.clear();
-		ApplyClipMask(state.clip_mask_list);
+		clip_mask_dirty = clip_mask_currently_enabled;
+		clip_state_version += 1;
 	}
 }
 
 void RenderManager::SetClipMask(ClipMaskOperation operation, Geometry* geometry, Vector2f translation)
 {
 	RMLUI_ASSERT(geometry && geometry->render_manager == this);
+	if (clip_mask_dirty && !state.clip_mask_list.empty())
+		frame_stats.skipped_clip_masks += 1;
 	state.clip_mask_list = {ClipMaskGeometry{operation, geometry, translation, nullptr}};
-	ApplyClipMask(state.clip_mask_list);
+	clip_mask_dirty = true;
+	clip_state_version += 1;
 }
 
 void RenderManager::SetClipMask(ClipMaskGeometryList in_clip_elements)
 {
 	if (state.clip_mask_list != in_clip_elements)
 	{
+		if (clip_mask_dirty && !state.clip_mask_list.empty())
+			frame_stats.skipped_clip_masks += 1;
 		state.clip_mask_list = std::move(in_clip_elements);
-		ApplyClipMask(state.clip_mask_list);
+		clip_mask_dirty = (!state.clip_mask_list.empty() || clip_mask_currently_enabled);
+		clip_state_version += 1;
 	}
 }
 
 void RenderManager::SetTransform(const Matrix4f* p_new_transform)
 {
+	if (!p_new_transform)
+	{
+		if (!is_identity_transform)
+		{
+			render_interface->SetTransform(nullptr);
+			state.transform = Matrix4f::Identity();
+			is_identity_transform = true;
+		}
+		return;
+	}
+
 	static const Matrix4f identity_transform = Matrix4f::Identity();
-	const Matrix4f& new_transform = (p_new_transform ? *p_new_transform : identity_transform);
+	const Matrix4f& new_transform = *p_new_transform;
 
 	if (state.transform != new_transform)
 	{
 		render_interface->SetTransform(p_new_transform);
 		state.transform = new_transform;
+		is_identity_transform = (new_transform == identity_transform);
 	}
+}
+
+void RenderManager::FlushClipMask()
+{
+	if (!clip_mask_dirty)
+		return;
+
+	clip_mask_dirty = false;
+	const bool want_enabled = !state.clip_mask_list.empty();
+	if (!want_enabled)
+	{
+		if (clip_mask_currently_enabled)
+		{
+			render_interface->EnableClipMask(false);
+			clip_mask_currently_enabled = false;
+		}
+		return;
+	}
+
+	ApplyClipMask(state.clip_mask_list);
 }
 
 void RenderManager::ApplyClipMask(const ClipMaskGeometryList& clip_elements)
 {
 	const bool clip_mask_enabled = !clip_elements.empty();
 	render_interface->EnableClipMask(clip_mask_enabled);
+	clip_mask_currently_enabled = clip_mask_enabled;
 
 	if (clip_mask_enabled)
 	{
+		frame_stats.applied_clip_masks += 1;
 		const Matrix4f initial_transform = state.transform;
 
 		for (const ClipMaskGeometry& element_clip : clip_elements)
@@ -175,6 +246,13 @@ void RenderManager::ApplyClipMask(const ClipMaskGeometryList& clip_elements)
 	}
 }
 
+void RenderManager::InvalidateClipCache()
+{
+	clip_cache.valid = false;
+	clip_cache.anchor = nullptr;
+	clip_cache.clip_mask_list.clear();
+}
+
 void RenderManager::SetState(const RenderState& next)
 {
 	SetScissorRegion(next.scissor_region);
@@ -187,6 +265,8 @@ void RenderManager::SetState(const RenderState& next)
 void RenderManager::ResetState()
 {
 	SetState(RenderState{});
+	FlushClipMask();
+	InvalidateClipCache();
 }
 
 StableVectorIndex RenderManager::InsertGeometry(Mesh&& mesh)
@@ -222,14 +302,23 @@ void RenderManager::Render(const Geometry& geometry, Vector2f translation, Textu
 		return;
 	}
 
+	if (IsScissorEmpty())
+	{
+		frame_stats.culled_geometries += 1;
+		return;
+	}
+
 	if (CompiledGeometryHandle geometry_handle = GetCompiledGeometryHandle(geometry.resource_handle))
 	{
+		FlushClipMask();
+
 		TextureHandle texture_handle = {};
 		if (texture.file_index != TextureFileIndex::Invalid)
 			texture_handle = texture_database->file_database.GetHandle(render_interface, texture.file_index);
 		else if (texture.callback_index != StableVectorIndex::Invalid)
 			texture_handle = texture_database->callback_database.GetHandle(this, render_interface, texture.callback_index);
 
+		frame_stats.rendered_geometries += 1;
 		RMLUI_ZoneScopedNC("RenderGeometry", 0x3E60B2);
 		if (shader)
 			render_interface->RenderShader(shader.resource_handle, geometry_handle, translation, texture_handle);
@@ -297,6 +386,8 @@ LayerHandle RenderManager::PushLayer()
 {
 	const LayerHandle layer = render_interface->PushLayer();
 	render_stack.push_back(layer);
+	layer_bounds_stack.push_back(GetEffectiveClipRegion());
+	frame_stats.pushed_layers += 1;
 	return layer;
 }
 
@@ -304,6 +395,9 @@ void RenderManager::CompositeLayers(LayerHandle source, LayerHandle destination,
 {
 	RMLUI_ASSERT(source == 0 || std::find(render_stack.begin(), render_stack.end(), source) != render_stack.end());
 	RMLUI_ASSERT(destination == 0 || std::find(render_stack.begin(), render_stack.end(), destination) != render_stack.end());
+	if (IsScissorEmpty())
+		return;
+	FlushClipMask();
 	render_interface->CompositeLayers(source, destination, blend_mode, filters);
 }
 
@@ -312,6 +406,8 @@ void RenderManager::PopLayer()
 	RMLUI_ASSERT(!render_stack.empty());
 	render_interface->PopLayer();
 	render_stack.pop_back();
+	if (!layer_bounds_stack.empty())
+		layer_bounds_stack.pop_back();
 }
 
 LayerHandle RenderManager::GetTopLayer() const
@@ -323,6 +419,11 @@ LayerHandle RenderManager::GetNextLayer() const
 {
 	RMLUI_ASSERT(!render_stack.empty());
 	return render_stack.size() < 2 ? LayerHandle{} : render_stack[render_stack.size() - 2];
+}
+
+Rectanglei RenderManager::GetLayerBounds() const
+{
+	return layer_bounds_stack.empty() ? Rectanglei::FromSize(viewport_dimensions) : layer_bounds_stack.back();
 }
 
 CompiledFilter RenderManager::SaveLayerAsMaskImage()

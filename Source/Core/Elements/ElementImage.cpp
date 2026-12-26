@@ -8,6 +8,7 @@
 #include "../../../Include/RmlUi/Core/Texture.h"
 #include "../../../Include/RmlUi/Core/URL.h"
 #include "../TextureDatabase.h"
+#include "../TransformState.h"
 
 namespace Rml {
 
@@ -77,6 +78,25 @@ void ElementImage::EnsureSourceLoaded()
 
 void ElementImage::OnRender()
 {
+	if (RenderManager* render_manager = GetRenderManager())
+	{
+		if (render_manager->IsScissorEmpty())
+		{
+			render_manager->RecordCulledElement();
+			return;
+		}
+		if (!GetTransformState() || !GetTransformState()->GetTransform())
+		{
+			const Rectanglei clip = render_manager->GetEffectiveClipRegion();
+			const Rectanglef bounds = Rectanglef::FromPositionSize(GetAbsoluteOffset(BoxArea::Border), GetBox().GetSize(BoxArea::Border)).Extend(1.f);
+			if (!(bounds.p0.x < float(clip.p1.x) && bounds.p1.x > float(clip.p0.x) && bounds.p0.y < float(clip.p1.y) && bounds.p1.y > float(clip.p0.y)))
+			{
+				render_manager->RecordCulledElement();
+				return;
+			}
+		}
+	}
+
 	// Regenerate the geometry if required (this will be set if 'rect' changes but does not result in a resize).
 	if (geometry_dirty)
 		GenerateGeometry();

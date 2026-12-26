@@ -2316,7 +2316,20 @@ Rml::LayerHandle RenderInterface_DX12::PushLayer()
 
 	constexpr FLOAT clear_color[] = {0.0f, 0.0f, 0.0f, 0.0f};
 
-	m_p_command_graphics_list->ClearRenderTargetView(framebuffer.Get_DescriptorResourceView(), clear_color, 0, nullptr);
+	if (m_is_scissor_was_set && m_scissor.Valid())
+	{
+		D3D12_RECT clear_rect;
+		clear_rect.left = Rml::Math::Clamp(m_scissor.Left(), 0, m_width);
+		clear_rect.top = Rml::Math::Clamp(m_scissor.Top(), 0, m_height);
+		clear_rect.right = Rml::Math::Clamp(m_scissor.Right(), static_cast<int>(clear_rect.left), m_width);
+		clear_rect.bottom = Rml::Math::Clamp(m_scissor.Bottom(), static_cast<int>(clear_rect.top), m_height);
+		if (clear_rect.right > clear_rect.left && clear_rect.bottom > clear_rect.top)
+			m_p_command_graphics_list->ClearRenderTargetView(framebuffer.Get_DescriptorResourceView(), clear_color, 1, &clear_rect);
+	}
+	else
+	{
+		m_p_command_graphics_list->ClearRenderTargetView(framebuffer.Get_DescriptorResourceView(), clear_color, 0, nullptr);
+	}
 
 	RMLUI_DX_MARKER_END(m_p_command_graphics_list);
 
@@ -2356,6 +2369,27 @@ void RenderInterface_DX12::BlitLayerToPostprocessPrimary(Rml::LayerHandle layer_
 	RMLUI_ASSERTMSG(p_src->GetDesc().Width == p_dst->GetDesc().Width, "must be same otherwise use blitframebuffer");
 	RMLUI_ASSERTMSG(p_src->GetDesc().Height == p_dst->GetDesc().Height, "must be same otherwise use blitframebuffer");
 
+	const int fb_width = static_cast<int>(p_src->GetDesc().Width);
+	const int fb_height = static_cast<int>(p_src->GetDesc().Height);
+	int copy_left = 0;
+	int copy_top = 0;
+	int copy_right = fb_width;
+	int copy_bottom = fb_height;
+	bool use_subrect = false;
+	if (m_is_scissor_was_set && m_scissor.Valid())
+	{
+		copy_left = Rml::Math::Clamp(m_scissor.Left(), 0, fb_width);
+		copy_top = Rml::Math::Clamp(m_scissor.Top(), 0, fb_height);
+		copy_right = Rml::Math::Clamp(m_scissor.Right(), copy_left, fb_width);
+		copy_bottom = Rml::Math::Clamp(m_scissor.Bottom(), copy_top, fb_height);
+		if (copy_right <= copy_left || copy_bottom <= copy_top)
+		{
+			RMLUI_DX_MARKER_END(m_p_command_graphics_list);
+			return;
+		}
+		use_subrect = (copy_left > 0 || copy_top > 0 || copy_right < fb_width || copy_bottom < fb_height);
+	}
+
 #if RMLUI_RENDER_BACKEND_FIELD_MSAA_SAMPLE_COUNT > 1
 	D3D12_RESOURCE_BARRIER barriers[2];
 	barriers[0].Flags = D3D12_RESOURCE_BARRIER_FLAGS::D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -2374,6 +2408,7 @@ void RenderInterface_DX12::BlitLayerToPostprocessPrimary(Rml::LayerHandle layer_
 
 	m_p_command_graphics_list->ResourceBarrier(2, barriers);
 
+	(void)use_subrect;
 	m_p_command_graphics_list->ResolveSubresource(p_dst, 0, p_src, 0, RMLUI_RENDER_BACKEND_FIELD_COLOR_TEXTURE_FORMAT);
 
 	barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -2409,7 +2444,32 @@ void RenderInterface_DX12::BlitLayerToPostprocessPrimary(Rml::LayerHandle layer_
 
 	m_p_command_graphics_list->ResourceBarrier(2, barriers);
 
-	m_p_command_graphics_list->CopyResource(p_dst, p_src);
+	if (use_subrect)
+	{
+		D3D12_TEXTURE_COPY_LOCATION src_loc = {};
+		src_loc.pResource = p_src;
+		src_loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		src_loc.SubresourceIndex = 0;
+
+		D3D12_TEXTURE_COPY_LOCATION dst_loc = {};
+		dst_loc.pResource = p_dst;
+		dst_loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		dst_loc.SubresourceIndex = 0;
+
+		D3D12_BOX src_box = {};
+		src_box.left = static_cast<UINT>(copy_left);
+		src_box.top = static_cast<UINT>(copy_top);
+		src_box.front = 0;
+		src_box.right = static_cast<UINT>(copy_right);
+		src_box.bottom = static_cast<UINT>(copy_bottom);
+		src_box.back = 1;
+
+		m_p_command_graphics_list->CopyTextureRegion(&dst_loc, static_cast<UINT>(copy_left), static_cast<UINT>(copy_top), 0, &src_loc, &src_box);
+	}
+	else
+	{
+		m_p_command_graphics_list->CopyResource(p_dst, p_src);
+	}
 
 	barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 	barriers[0].Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -3600,6 +3660,11 @@ void RenderInterface_DX12::PopLayer()
 {
 	RMLUI_ZoneScopedN("DirectX 12 - PopLayer");
 	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "PopLayer");
+	if (m_p_command_graphics_list && m_manager_render_layer.GetTopLayerHandle() > 0)
+	{
+		if (ID3D12Resource* p_popped = GetResourceFromFramebufferData(m_manager_render_layer.GetTopLayer()))
+			m_p_command_graphics_list->DiscardResource(p_popped, nullptr);
+	}
 	m_manager_render_layer.PopLayer();
 	BindRenderTarget(m_manager_render_layer.GetTopLayer());
 	RMLUI_DX_MARKER_END(m_p_command_graphics_list);

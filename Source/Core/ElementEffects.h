@@ -22,12 +22,20 @@ public:
 
 	void InstanceEffects();
 
-	void RenderEffects(RenderStage render_stage);
+	// Renders the element's effects for the given stage. For RenderStage::Enter, returns false when an element's
+	// off-screen filter/mask layer is completely clipped out and the element + its subtree can be skipped entirely.
+	bool RenderEffects(RenderStage render_stage);
 
 	// Mark effects as dirty and force them to reset themselves.
 	void DirtyEffects();
 	// Mark the element data of effects as dirty.
 	void DirtyEffectsData();
+
+	bool HasActiveOrDirtyEffects() const
+	{
+		return effects_dirty || !decorators.empty() || !filters.empty() || !backdrop_filters.empty() || !mask_images.empty();
+	}
+	bool HasActiveOrDirtyDecorators() const { return effects_dirty || !decorators.empty(); }
 
 private:
 	// Releases existing element data of effects, and regenerates it.
@@ -60,6 +68,8 @@ private:
 	bool effects_dirty = false;
 	// If set, element data of all decorators need to be regenerated.
 	bool effects_data_dirty = false;
+	// If set during RenderStage::Enter, the offscreen layer push was skipped due to empty clipped bounds.
+	bool offscreen_layer_skipped = false;
 };
 
 } // namespace Rml

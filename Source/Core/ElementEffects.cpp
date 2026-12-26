@@ -182,7 +182,7 @@ void ElementEffects::ReleaseEffects()
 	backdrop_filters.clear();
 }
 
-void ElementEffects::RenderEffects(RenderStage render_stage)
+bool ElementEffects::RenderEffects(RenderStage render_stage)
 {
 	InstanceEffects();
 	ReloadEffectsData();
@@ -203,13 +203,53 @@ void ElementEffects::RenderEffects(RenderStage render_stage)
 	}
 
 	if (filters.empty() && backdrop_filters.empty() && mask_images.empty())
-		return;
+		return true;
 
 	RenderManager* render_manager = element->GetRenderManager();
 	if (!render_manager)
-		return;
+		return true;
 
 	Rectanglei initial_scissor_region = render_manager->GetScissorRegion();
+	const Rectanglei viewport_rect = Rectanglei::FromSize(render_manager->GetViewport());
+
+	auto ComputeClippedOutputBounds = [this, &viewport_rect](bool is_backdrop, Rectanglei& out_layer_scissor) -> bool {
+		Rectanglei ancestor_clip;
+		const bool has_ancestor_clip = ElementUtilities::GetClippingRegion(element, ancestor_clip, nullptr, is_backdrop);
+		Rectanglei clip_bounds = has_ancestor_clip ? ancestor_clip.Intersect(viewport_rect) : viewport_rect;
+
+		if (clip_bounds.Width() <= 0 || clip_bounds.Height() <= 0)
+		{
+			out_layer_scissor = clip_bounds;
+			return true;
+		}
+
+		Rectanglef effect_region = Rectanglef::MakeInvalid();
+		if (!ElementUtilities::GetBoundingBox(effect_region, element, is_backdrop ? BoxArea::Border : BoxArea::Auto) || !effect_region.Valid())
+		{
+			// Depth-clipped 3D transform or unavailable bounding box: fall back conservatively to clip_bounds.
+			out_layer_scissor = clip_bounds;
+			return false;
+		}
+
+		if (!is_backdrop)
+		{
+			for (const auto& filter : filters)
+				filter.filter->ExtendInkOverflow(element, effect_region);
+		}
+
+		Math::ExpandToPixelGrid(effect_region);
+		const Rectanglei tight_region = Rectanglei(effect_region).Intersect(viewport_rect);
+		const Rectanglei clipped_output = tight_region.Intersect(clip_bounds);
+		if (clipped_output.Width() <= 0 || clipped_output.Height() <= 0)
+		{
+			out_layer_scissor = clipped_output;
+			return true;
+		}
+
+		// Provide the tight viewport-clamped effect bounds (including blur/shadow ink overflow) as the layer scissor hint.
+		out_layer_scissor = tight_region;
+		return false;
+	};
 
 	auto ApplyClippingRegion = [this, &render_manager](PropertyId filter_id) {
 		RMLUI_ASSERT(filter_id == PropertyId::Filter || filter_id == PropertyId::BackdropFilter);
@@ -246,15 +286,41 @@ void ElementEffects::RenderEffects(RenderStage render_stage)
 
 	if (render_stage == RenderStage::Enter)
 	{
+		offscreen_layer_skipped = false;
 		const LayerHandle backdrop_source_layer = render_manager->GetTopLayer();
 
 		if (!filters.empty() || !mask_images.empty())
 		{
+			Rectanglei tight_layer_scissor = Rectanglei::MakeInvalid();
+			const bool output_empty = ComputeClippedOutputBounds(false, tight_layer_scissor);
+			if (output_empty)
+			{
+				offscreen_layer_skipped = true;
+				render_manager->RecordSkippedEmptyLayer();
+				return false;
+			}
+
+			// Tighten the active scissor to the element's ink-overflow bounds before PushLayer() so tiled-GPU
+			// backends only initialize/resolve the minimal region required for this layer.
+			if (tight_layer_scissor.Valid())
+				render_manager->SetScissorRegion(tight_layer_scissor);
+
 			render_manager->PushLayer();
+
+			if (tight_layer_scissor.Valid())
+				render_manager->SetScissorRegion(initial_scissor_region);
 		}
 
 		if (!backdrop_filters.empty())
 		{
+			Rectanglei backdrop_bounds = Rectanglei::MakeInvalid();
+			const bool backdrop_empty = ComputeClippedOutputBounds(true, backdrop_bounds);
+			if (backdrop_empty)
+			{
+				render_manager->RecordSkippedEmptyLayer();
+				return true;
+			}
+
 			const LayerHandle backdrop_destination_layer = render_manager->GetTopLayer();
 
 			// @performance We strictly only need this temporary buffer when having to read from outside the element
@@ -282,6 +348,12 @@ void ElementEffects::RenderEffects(RenderStage render_stage)
 	}
 	else if (render_stage == RenderStage::Exit)
 	{
+		if (offscreen_layer_skipped)
+		{
+			offscreen_layer_skipped = false;
+			return true;
+		}
+
 		if (!filters.empty() || !mask_images.empty())
 		{
 			ApplyClippingRegion(PropertyId::Filter);
@@ -295,17 +367,24 @@ void ElementEffects::RenderEffects(RenderStage render_stage)
 
 			if (!mask_images.empty())
 			{
-				render_manager->PushLayer();
-
-				for (int i = (int)mask_images.size() - 1; i >= 0; i--)
+				if (!render_manager->IsScissorEmpty())
 				{
-					DecoratorEntry& mask_image = mask_images[i];
-					if (mask_image.decorator_data)
-						mask_image.decorator->RenderElement(element, mask_image.decorator_data);
+					render_manager->PushLayer();
+
+					for (int i = (int)mask_images.size() - 1; i >= 0; i--)
+					{
+						DecoratorEntry& mask_image = mask_images[i];
+						if (mask_image.decorator_data)
+							mask_image.decorator->RenderElement(element, mask_image.decorator_data);
+					}
+					mask_image_filter = render_manager->SaveLayerAsMaskImage();
+					mask_image_filter.AddHandleTo(filter_handles);
+					render_manager->PopLayer();
 				}
-				mask_image_filter = render_manager->SaveLayerAsMaskImage();
-				mask_image_filter.AddHandleTo(filter_handles);
-				render_manager->PopLayer();
+				else
+				{
+					render_manager->RecordSkippedEmptyLayer();
+				}
 			}
 
 			render_manager->CompositeLayers(render_manager->GetTopLayer(), render_manager->GetNextLayer(), BlendMode::Blend, filter_handles);
@@ -313,6 +392,8 @@ void ElementEffects::RenderEffects(RenderStage render_stage)
 			render_manager->SetScissorRegion(initial_scissor_region);
 		}
 	}
+
+	return true;
 }
 
 void ElementEffects::DirtyEffects()

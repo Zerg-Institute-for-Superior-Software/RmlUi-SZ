@@ -226,6 +226,52 @@ void ElementText::OnRender()
 		return;
 
 	RenderManager& render_manager = GetContext()->GetRenderManager();
+	if (render_manager.IsScissorEmpty())
+	{
+		render_manager.RecordCulledElement();
+		return;
+	}
+
+	const Vector2f translation = GetAbsoluteOffset();
+	const Rectanglei scissor_region = render_manager.GetEffectiveClipRegion();
+	const bool has_transform = (GetTransformState() && GetTransformState()->GetTransform());
+	const bool has_font_effect = GetComputedValues().has_font_effect();
+
+	auto IsAnyLineVisible = [&](bool include_horizontal) -> bool {
+		const FontMetrics& font_metrics = GetFontEngineInterface()->GetFontMetrics(font_face_handle);
+		const int ascent = Math::RoundUpToInteger(font_metrics.ascent);
+		const int descent = Math::RoundUpToInteger(font_metrics.descent);
+
+		for (const Line& line : lines)
+		{
+			const Vector2i baseline = Vector2i(translation + line.position);
+			const int top = baseline.y - ascent;
+			const int bottom = baseline.y + descent;
+			if (bottom <= scissor_region.Top() || top >= scissor_region.Bottom())
+				continue;
+
+			if (!include_horizontal)
+				return true;
+
+			const Rectanglei line_region = Rectanglei::FromCorners(Vector2i(baseline.x, top), Vector2i(baseline.x + line.width, bottom));
+			if (line_region.Valid() && scissor_region.Intersects(line_region))
+				return true;
+		}
+		return false;
+	};
+
+	// Fast visibility test against the effective clip/viewport region before regenerating text geometry.
+	// Note: line.width is populated inside GenerateGeometry(), so when geometry_dirty is set we only cull vertically.
+	bool render = true;
+	if (!has_transform && !has_font_effect)
+	{
+		render = IsAnyLineVisible(!geometry_dirty);
+		if (!render)
+		{
+			render_manager.RecordCulledElement();
+			return;
+		}
+	}
 
 	// If our font effects have potentially changed, update it and force a geometry generation if necessary.
 	if (font_effects_dirty && UpdateFontEffects())
@@ -240,6 +286,7 @@ void ElementText::OnRender()
 	}
 
 	// Regenerate the geometry if the colour or font configuration has altered.
+	const bool regenerated_geometry = geometry_dirty;
 	if (geometry_dirty)
 		GenerateGeometry(render_manager, font_face_handle);
 
@@ -265,44 +312,21 @@ void ElementText::OnRender()
 		generated_decoration = decoration_property;
 	}
 
-	const Vector2f translation = GetAbsoluteOffset();
-
-	bool render = true;
-
-	// Do a visibility test against the scissor region to avoid unnecessary render calls. Instead of handling
-	// culling in complicated transform cases, for simplicity we always proceed to render if one is detected.
-	Rectanglei scissor_region = render_manager.GetScissorRegion();
-	if (!scissor_region.Valid())
-		scissor_region = Rectanglei::FromSize(render_manager.GetViewport());
-
-	if (!GetTransformState() || !GetTransformState()->GetTransform())
+	if (!has_transform && (has_font_effect || regenerated_geometry))
 	{
-		const FontMetrics& font_metrics = GetFontEngineInterface()->GetFontMetrics(GetFontFaceHandle());
-		const int ascent = Math::RoundUpToInteger(font_metrics.ascent);
-		const int descent = Math::RoundUpToInteger(font_metrics.descent);
-
-		render = false;
-		for (const Line& line : lines)
-		{
-			const Vector2i baseline = Vector2i(translation + line.position);
-			const Rectanglei line_region = Rectanglei::FromCorners(baseline - Vector2i(0, ascent), baseline + Vector2i(line.width, descent));
-
-			if (line_region.Valid() && scissor_region.Intersects(line_region))
-			{
-				render = true;
-				break;
-			}
-		}
+		render = IsAnyLineVisible(true);
+		if (!render)
+			render_manager.RecordCulledElement();
 	}
 
 	if (render)
 	{
 		for (size_t i = 0; i < geometry.size(); ++i)
 			geometry[i].geometry.Render(translation, geometry[i].texture);
-	}
 
-	if (decoration)
-		decoration->Render(translation);
+		if (decoration)
+			decoration->Render(translation);
+	}
 }
 
 bool ElementText::GenerateLine(String& line, int& line_length, float& line_width, int line_begin, float maximum_line_width, float right_spacing_width,

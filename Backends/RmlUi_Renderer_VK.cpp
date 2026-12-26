@@ -2963,12 +2963,36 @@ void RenderInterface_VK::EndActiveRenderPass() noexcept
 	}
 }
 
-void RenderInterface_VK::BindRenderTarget(const Gfx::FramebufferData& framebuffer, bool depth_included)
+VkRect2D RenderInterface_VK::GetClampedScissorRenderArea(int fb_width, int fb_height) const
+{
+	VkRect2D area = {};
+	if (m_is_scissor_was_set && m_scissor.Valid())
+	{
+		const int x0 = Rml::Math::Clamp(m_scissor.Left(), 0, fb_width);
+		const int y0 = Rml::Math::Clamp(m_scissor.Top(), 0, fb_height);
+		const int x1 = Rml::Math::Clamp(m_scissor.Right(), x0, fb_width);
+		const int y1 = Rml::Math::Clamp(m_scissor.Bottom(), y0, fb_height);
+		area.offset.x = x0;
+		area.offset.y = y0;
+		area.extent.width = static_cast<uint32_t>(x1 - x0);
+		area.extent.height = static_cast<uint32_t>(y1 - y0);
+	}
+	else
+	{
+		area.offset.x = 0;
+		area.offset.y = 0;
+		area.extent.width = static_cast<uint32_t>(Rml::Math::Max(fb_width, 0));
+		area.extent.height = static_cast<uint32_t>(Rml::Math::Max(fb_height, 0));
+	}
+	return area;
+}
+
+void RenderInterface_VK::BindRenderTarget(const Gfx::FramebufferData& framebuffer, bool depth_included, const VkRect2D* p_render_area)
 {
 	(void)depth_included;
 	RMLUI_ZoneScopedN("Vulkan - BindRenderTarget");
 
-	if (m_p_active_framebuffer == framebuffer.Get_Framebuffer() && m_p_active_render_pass != nullptr)
+	if (!p_render_area && m_p_active_framebuffer == framebuffer.Get_Framebuffer() && m_p_active_render_pass != nullptr)
 		return;
 
 	EndActiveRenderPass();
@@ -2987,10 +3011,17 @@ void RenderInterface_VK::BindRenderTarget(const Gfx::FramebufferData& framebuffe
 	info.pNext = nullptr;
 	info.renderPass = p_render_pass;
 	info.framebuffer = framebuffer.Get_Framebuffer();
-	info.renderArea.offset.x = 0;
-	info.renderArea.offset.y = 0;
-	info.renderArea.extent.width = static_cast<uint32_t>(framebuffer.Get_Width());
-	info.renderArea.extent.height = static_cast<uint32_t>(framebuffer.Get_Height());
+	if (p_render_area && p_render_area->extent.width > 0 && p_render_area->extent.height > 0)
+	{
+		info.renderArea = *p_render_area;
+	}
+	else
+	{
+		info.renderArea.offset.x = 0;
+		info.renderArea.offset.y = 0;
+		info.renderArea.extent.width = static_cast<uint32_t>(framebuffer.Get_Width());
+		info.renderArea.extent.height = static_cast<uint32_t>(framebuffer.Get_Height());
+	}
 	// contents are preserved between passes (load op is LOAD); clears ride the load ops of the clear-variant passes
 	// (BindRenderTarget_Clear / Clear), only subregion clears use vkCmdClearAttachments
 	info.pClearValues = nullptr;
@@ -3862,6 +3893,9 @@ void RenderInterface_VK::CompositeLayers(Rml::LayerHandle source, Rml::LayerHand
 {
 	RMLUI_ZoneScopedN("Vulkan - CompositeLayers");
 
+	if (m_is_scissor_was_set && m_scissor.Valid() && (m_scissor.Width() <= 0 || m_scissor.Height() <= 0))
+		return;
+
 	BlitLayerToPostprocessPrimary(source);
 
 	RenderFilters(filters);
@@ -3930,6 +3964,10 @@ void RenderInterface_VK::BlitLayerToPostprocessPrimary(Rml::LayerHandle layer_id
 	if (!m_p_current_command_buffer)
 		return;
 
+	const VkRect2D tight_area = GetClampedScissorRenderArea(source_framebuffer.Get_Width(), source_framebuffer.Get_Height());
+	if (tight_area.extent.width == 0 || tight_area.extent.height == 0)
+		return;
+
 	EndActiveRenderPass();
 
 	TransitionImageLayout(p_src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -3941,8 +3979,8 @@ void RenderInterface_VK::BlitLayerToPostprocessPrimary(Rml::LayerHandle layer_id
 	subresource_layers.baseArrayLayer = 0;
 	subresource_layers.layerCount = 1;
 
-	VkOffset3D offset = {};
-	VkExtent3D extent = {static_cast<uint32_t>(source_framebuffer.Get_Width()), static_cast<uint32_t>(source_framebuffer.Get_Height()), 1};
+	VkOffset3D offset = {tight_area.offset.x, tight_area.offset.y, 0};
+	VkExtent3D extent = {tight_area.extent.width, tight_area.extent.height, 1};
 
 	if (m_is_use_msaa)
 	{
@@ -3993,7 +4031,8 @@ void RenderInterface_VK::RenderFilters(Rml::Span<const Rml::CompiledFilterHandle
 			RMLUI_ASSERTMSG(p_texture_source, "must be valid pointer!");
 			TransitionImageLayout(p_texture_source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-			BindRenderTarget(destination, false);
+			const VkRect2D tight_area = GetClampedScissorRenderArea(destination.Get_Width(), destination.Get_Height());
+			BindRenderTarget(destination, false, &tight_area);
 
 			const float blend_factor[] = {filter.blend_factor, filter.blend_factor, filter.blend_factor, filter.blend_factor};
 			vkCmdSetBlendConstants(m_p_current_command_buffer, blend_factor);
@@ -4098,7 +4137,8 @@ void RenderInterface_VK::RenderFilters(Rml::Span<const Rml::CompiledFilterHandle
 
 			TransitionImageLayout(source.Get_Texture(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-			BindRenderTarget(destination, false);
+			const VkRect2D tight_area = GetClampedScissorRenderArea(destination.Get_Width(), destination.Get_Height());
+			BindRenderTarget(destination, false, &tight_area);
 			BindTexture(source.Get_Texture(), 0);
 
 			ConstantBufferType* p_cb = Get_ConstantBuffer(m_command_buffer_ring.Get_ActiveFrameIndex());
@@ -4148,7 +4188,8 @@ void RenderInterface_VK::RenderFilters(Rml::Span<const Rml::CompiledFilterHandle
 			TransitionImageLayout(source.Get_Texture(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 			TransitionImageLayout(blend_mask.Get_Texture(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-			BindRenderTarget(destination, false);
+			const VkRect2D tight_area = GetClampedScissorRenderArea(destination.Get_Width(), destination.Get_Height());
+			BindRenderTarget(destination, false, &tight_area);
 
 			// The blend-mask program takes both textures in one descriptor set (bindings 0 and 1 of the blend_mask
 			// layout). A transient set is allocated per filter application and handed to the deferred-deletion list
@@ -4709,7 +4750,8 @@ Rml::CompiledFilterHandle RenderInterface_VK::SaveLayerAsMaskImage()
 	TransitionImageLayout(source.Get_Texture(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
 	UseProgram(ProgramId::Passthrough_NoBlendAndNoMSAA);
-	BindRenderTarget(destination, false);
+	const VkRect2D tight_area = GetClampedScissorRenderArea(destination.Get_Width(), destination.Get_Height());
+	BindRenderTarget(destination, false, &tight_area);
 	BindTexture(source.Get_Texture(), 0);
 
 	DrawFullscreenQuad();

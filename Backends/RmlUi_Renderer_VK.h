@@ -686,7 +686,9 @@ private:
 	// Ends the currently recorded render pass (if any). Must be called before barriers/copies/resolves.
 	void EndActiveRenderPass() noexcept;
 	// Begins (or keeps) the render pass targeting the given framebuffer, binding it as the active render target.
-	void BindRenderTarget(const Gfx::FramebufferData& framebuffer, bool depth_included = true);
+	void BindRenderTarget(const Gfx::FramebufferData& framebuffer, bool depth_included = true, const VkRect2D* p_render_area = nullptr);
+	// Computes the active scissor clamped to the given framebuffer dimensions for tight renderArea/transfer bounds.
+	VkRect2D GetClampedScissorRenderArea(int fb_width, int fb_height) const;
 	// Begins the layer render pass in its CLEAR variant (color attachment cleared to transparent black on begin, the
 	// analog of the DX12 renderer clearing the pushed layer's RTV) and marks it as the active render target. When
 	// clear_depth_stencil is set, the depth-stencil attachment is cleared instead (color is preserved via LOAD) —

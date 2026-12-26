@@ -9,6 +9,7 @@
 #include "../../../Include/RmlUi/Core/StyleSheet.h"
 #include "../../../Include/RmlUi/Core/URL.h"
 #include "../ElementStyle.h"
+#include "../TransformState.h"
 #include <algorithm>
 
 namespace Rml {
@@ -63,6 +64,25 @@ bool ElementProgress::GetIntrinsicDimensions(Vector2f& dimensions, float& /*rati
 
 void ElementProgress::OnRender()
 {
+	if (RenderManager* render_manager = GetRenderManager())
+	{
+		if (render_manager->IsScissorEmpty())
+		{
+			render_manager->RecordCulledElement();
+			return;
+		}
+		if (!GetTransformState() || !GetTransformState()->GetTransform())
+		{
+			const Rectanglei clip = render_manager->GetEffectiveClipRegion();
+			const Rectanglef bounds = Rectanglef::FromPositionSize(GetAbsoluteOffset(BoxArea::Border), GetBox().GetSize(BoxArea::Border)).Extend(1.f);
+			if (!(bounds.p0.x < float(clip.p1.x) && bounds.p1.x > float(clip.p0.x) && bounds.p0.y < float(clip.p1.y) && bounds.p1.y > float(clip.p0.y)))
+			{
+				render_manager->RecordCulledElement();
+				return;
+			}
+		}
+	}
+
 	// Some properties may change geometry without dirtying the layout, eg. opacity.
 	if (geometry_dirty)
 		GenerateGeometry();

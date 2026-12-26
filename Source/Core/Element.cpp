@@ -180,6 +180,50 @@ void Element::UpdateProperties(const float dp_ratio, const Vector2f vp_dimension
 	}
 }
 
+static bool IsElementSelfVisibleInClip(Element* element, const RenderManager& render_manager)
+{
+	if (render_manager.IsScissorEmpty())
+		return false;
+
+	if (const TransformState* transform_state = element->GetTransformState())
+	{
+		if (transform_state->GetTransform())
+			return true;
+	}
+
+	const Rectanglei clip = render_manager.GetEffectiveClipRegion();
+	const float clip_left = float(clip.p0.x) - 1.0f;
+	const float clip_top = float(clip.p0.y) - 1.0f;
+	const float clip_right = float(clip.p1.x) + 1.0f;
+	const float clip_bottom = float(clip.p1.y) + 1.0f;
+
+	auto IntersectsClip = [clip_left, clip_top, clip_right, clip_bottom](const Vector2f pos, const Vector2f size) -> bool {
+		return pos.x < clip_right && (pos.x + size.x) > clip_left && pos.y < clip_bottom && (pos.y + size.y) > clip_top;
+	};
+
+	const Vector2f border_pos = element->GetAbsoluteOffset(BoxArea::Border);
+	if (IntersectsClip(border_pos, element->GetBox().GetSize(BoxArea::Border)))
+		return true;
+
+	const int num_boxes = element->GetNumBoxes();
+	for (int i = 1; i < num_boxes; ++i)
+	{
+		Vector2f box_offset;
+		const Box& box = element->GetBox(i, box_offset);
+		if (IntersectsClip(border_pos + box_offset, box.GetSize(BoxArea::Border)))
+			return true;
+	}
+
+	if (element->GetComputedValues().has_box_shadow())
+	{
+		Rectanglef shadow_bounds = Rectanglef::MakeInvalid();
+		if (ElementUtilities::GetBoundingBox(shadow_bounds, element, BoxArea::Auto) && shadow_bounds.Valid())
+			return IntersectsClip(shadow_bounds.p0, shadow_bounds.Size());
+	}
+
+	return false;
+}
+
 void Element::Render()
 {
 #ifdef RMLUI_TRACY_PROFILING
@@ -194,14 +238,32 @@ void Element::Render()
 		BuildLocalStackingContext();
 
 	UpdateTransformState();
-	ElementUtilities::ApplyTransform(*this);
 
-	meta->effects.RenderEffects(RenderStage::Enter);
+	RenderManager* render_manager = GetRenderManager();
+	const Matrix4f* active_transform = (transform_state ? transform_state->GetTransform() : nullptr);
+	if (render_manager && (active_transform || !render_manager->IsIdentityTransform()))
+		render_manager->SetTransform(active_transform);
+
+	const bool has_effects = meta->effects.HasActiveOrDirtyEffects();
+	if (has_effects && !meta->effects.RenderEffects(RenderStage::Enter))
+	{
+		// Offscreen filter/mask-image layer had empty clipped output; skip self and all descendants in this layer.
+		return;
+	}
 
 	if (ElementUtilities::SetClippingRegion(this))
 	{
-		meta->background_border.Render(this);
-		meta->effects.RenderEffects(RenderStage::Decoration);
+		const bool self_visible = (!render_manager || IsElementSelfVisibleInClip(this, *render_manager));
+		if (self_visible)
+		{
+			meta->background_border.Render(this);
+			if (meta->effects.HasActiveOrDirtyDecorators())
+				meta->effects.RenderEffects(RenderStage::Decoration);
+		}
+		else
+		{
+			render_manager->RecordCulledElement();
+		}
 
 		{
 			RMLUI_ZoneScopedNC("OnRender", 0x228B22);
@@ -212,8 +274,12 @@ void Element::Render()
 	for (Element* element : stacking_context)
 		element->Render();
 
-	ElementUtilities::ApplyTransform(*this);
-	meta->effects.RenderEffects(RenderStage::Exit);
+	if (has_effects)
+	{
+		if (render_manager && (active_transform || !render_manager->IsIdentityTransform()))
+			render_manager->SetTransform(active_transform);
+		meta->effects.RenderEffects(RenderStage::Exit);
+	}
 }
 
 ElementPtr Element::Clone() const
