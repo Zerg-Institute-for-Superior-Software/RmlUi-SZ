@@ -1,25 +1,19 @@
-# RmlUi contribution guidelines
+# RmlUi-SZ Contribution Guidelines
 
-RmlUi is an open source project that welcomes contributions from users.
+**RmlUi-SZ (Super Zerged Edition)** is an independent open-source fork of RmlUi that judges every contribution strictly on engineering merit: **correctness, performance, security, maintainability, and verification**.
 
-## AI Usage policy
+## Engineering & Contribution Policy
 
-We have strict guidelines about AI usage, please see the full [AI usage policy](./AI_POLICY.md).
+See [AGENTS.md](AGENTS.md) for our core engineering pillars (Efficiency, Robustness, Security), build/sanitizer verification workflow, and upstream A/B benchmarking policy.
 
-## Pull requests
+## Pull Requests
 
-Users can submit contributions for evaluation in pull requests. All pull requests are manually reviewed.
+Pull requests are evaluated on:
 
-Pull requests are evaluated on the basis of:
-
-- **Quality**. The code should be well written and match the existing code style. We will work with you to ensure it meets our standards of quality. 
-- **Usefulness**. It should be useful for other use cases than just yours.
-- **Complexity**. Adding complexity comes at a long-term maintenance cost.
-- **Performance**. Performance is a key aspect of the library, degradations are rarely accepted.
-
-There is often a trade-off between usefulness, complexity, and performance. Put together, the pull request should be a net positive for the library in order to be accepted. Different users may value these trade-offs differently. Ultimately, it is up to the maintainer to decide if it should be accepted.
-
-Be prepared for multiple rounds of reviews to ensure that the pull request is of high quality before being merged.
+- **Correctness & Robustness**: Clean root-cause fixes with targeted regression tests under `Tests/Source/UnitTests/`.
+- **Performance**: No unaddressed hot-path regressions; performance claims backed by reproducible benchmarks (`Tests/bench/compare_upstream.py`).
+- **Security**: Safe handling of untrusted RML/RCSS/asset inputs, overflow-checked math, and ASan/UBSan cleanliness.
+- **Maintainability & Style**: Follows `.clang-format`, `.editorconfig`, and the modern CMake conventions below.
 
 ## CMake
 
