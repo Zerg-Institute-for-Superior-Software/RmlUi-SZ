@@ -2,13 +2,13 @@
 
 **RmlUi-SZ (Super Zerged Edition)** is an independent, supercharged fork of RmlUi focused on delivering an HTML/CSS user interface runtime that is **more efficient, more robust, and more secure**.
 
-## Day-One Baseline & Wave 1 Progress
+## Day-One Baseline & Engineering Wave Progress
 
 RmlUi-SZ forks cleanly from upstream `mikke89/RmlUi` `master` (`c77e89e5b3`, post-6.3 / 6.4-dev) with full git history and authorship preserved, paired with:
 
-- **178/178 unit test cases (8,819 assertions)** verified green under `-DRMLUI_WARNINGS_AS_ERRORS=ON` (including Lua 5.5 bindings, `DataExpression` UAF regression tests, `style` attribute replacement, empty/abspos flex, `var()` transitions & `@keyframes` updates, UTF-8 `word-break`, deep nested flex memoization, and large `data-for` rebuilds)
-- **SHA-pinned CI & sanitizer gates** ([.github/workflows/rmlui-sz-gates.yml](../.github/workflows/rmlui-sz-gates.yml)) across Linux GCC, Windows MSVC x64, macOS AppleClang, Linux Clang ASan+UBSan+LSan, and standalone zero-dependency core builds
-- **Zero-dependency upstream A/B benchmark harness** ([Tests/bench/rmlui_sz_bench.cpp](../Tests/bench/rmlui_sz_bench.cpp) & [Tests/bench/compare_upstream.py](../Tests/bench/compare_upstream.py)) delivering **1.33× geomean speedup** across 24 workloads (**17.5× peak** on `text_wrap_break_word`, **16.2×** & **-94.4% allocs** on `layout_flexbox_nested_deep`, **3.01×** on `text_wrap_break_all`, **0 regressions**) ([docs/benchmarks/RESULTS.md](benchmarks/RESULTS.md))
+- **185/185 unit test cases (27,764 assertions)** + **5/5 fuzz smoke targets** verified green under `-DRMLUI_WARNINGS_AS_ERRORS=ON` (MSVC `/W4 /w44062 /permissive- /WX` with Lua 5.5 + FreeType 2.14.3, Linux Clang 18 ASan+UBSan+LSan + coverage-guided libFuzzer, and Linux GCC 13 shared builds) covering Lua `ScriptPtr` lifetime & event listener hardening, repeated `Initialise()`/`Shutdown()` leak-free cycles, multi-page shelf-packed CJK font atlases, `DataExpression` UAF guards, `URL`/`DecodeRml`/TGA parser hardening, and layout/data-binding regressions
+- **SHA-pinned CI, sanitizer & nightly fuzz gates** ([.github/workflows/rmlui-sz-gates.yml](../.github/workflows/rmlui-sz-gates.yml) & [.github/workflows/rmlui-sz-fuzz.yml](../.github/workflows/rmlui-sz-fuzz.yml)) across Linux GCC, Windows MSVC x64, macOS AppleClang, Linux Clang ASan+UBSan+LSan (unit tests + 5 fuzz smoke targets + bench), nightly coverage-guided libFuzzer, and standalone zero-dependency core builds
+- **Zero-dependency upstream A/B benchmark harness** ([Tests/bench/rmlui_sz_bench.cpp](../Tests/bench/rmlui_sz_bench.cpp) & [Tests/bench/compare_upstream.py](../Tests/bench/compare_upstream.py)) delivering **1.32×–1.33× geomean speedup** across 24 workloads (**17.5×–17.7× peak** on `text_wrap_break_word`, **16.2×–16.3×** & **-94.4% allocs** on `layout_flexbox_nested_deep`, **3.01×–3.08×** on `text_wrap_break_all`, **0 regressions**) ([docs/benchmarks/RESULTS.md](benchmarks/RESULTS.md))
 
 ## Upstream Audit & Issue Scrutiny Summary
 
@@ -22,24 +22,34 @@ We audited **155 upstream `mikke89/RmlUi` items** (all **48** open issues, all *
 | — Closed/unmerged upstream PRs evaluated (incl. policy-closed high-value PRs) | 77 |
 | — Non-`master` upstream experimental branches evaluated | 16 |
 | Already resolved/superseded in upstream `master` (`c77e89e5b3`) or non-actionable discussions pruned | 59 |
-| **Shipped in RmlUi-SZ Engineering Waves** | **13** |
-| **Active Standalone GitHub Issues (M1–M5)** | **33** |
+| **Shipped in RmlUi-SZ Engineering Waves** | **18** |
+| **Active Standalone GitHub Issues (M1–M5)** | **28** |
 | **Active Subsystem Backlog Epics** (aggregating 27 medium/low items) | **3** |
-| **Total Open GitHub Issues** | **36** |
+| **Total Open GitHub Issues** | **31** |
 
 ### Execution Milestones
 
 | Milestone | Status | Open / Shipped | Focus |
 |---|---|---:|---|
-| [M1: Security, Safety & Quick-Win Bugfixes](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/milestone/1) | **In Progress** | **2 / 9** | Remaining: Lua `ScriptPtr` ownership hardening (`#3`), static init/destruction safety (`#10`). Shipped: `#1, #2, #4, #5, #6, #7, #8, #9, #11`. |
-| [M2: Performance, Layout/Render Efficiency & Diagnostics](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/milestone/2) | **In Progress** | **5 / 4** | Remaining: shelf-packed font atlases (`#14`), DX12/VK/GL3 batching (`#15`), tiled GPU layers (`#16`), `[[nodiscard]]` (`#19`), libFuzzer CI (`#20`). Shipped: `#12, #13, #17, #18`. |
+| [M1: Security, Safety & Quick-Win Bugfixes](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/milestone/1) | **Complete** | **0 / 11** | **100% Complete** — Shipped: `#1, #2, #3, #4, #5, #6, #7, #8, #9, #10, #11`. |
+| [M2: Performance, Layout/Render Efficiency & Diagnostics](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/milestone/2) | **In Progress** | **2 / 7** | Remaining: DX12/VK/GL3 batching (`#15`), tiled GPU layers (`#16`). Shipped: `#12, #13, #14, #17, #18, #19, #20`. |
 | [M3: RCSS, Text, Platform & Backend Reliability](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/milestone/3) | **Open** | **9 / 0** | Nested clip-mask intersection, animation reversing, `var()` DPI/viewport refresh, `font-effect` `dp` units, outer border-radius scaling, Lua MVC/5.1/`Shutdown()`/`ElementPtr`, form control/data-binding edge cases, table shrink-to-fit, and direct flex text nodes. |
 | [M4: Modern CSS3, Features & First-Class Backends](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/milestone/4) | **Open** | **10 / 0** | CSS math (`calc()`/`min()`/`max()`/`clamp()`), full `SDL_GPU` clip masks/shaders/filters/MSAA paired with **SDL-SZ**, native WebGPU backend, opt-in rounded edge AA + shader gradients + dithering, `::before`/`::after`, `letter-spacing` & composite fonts, modern UI events, UA stylesheets & media queries, C++20/23 modules (`rmlui.sz`), and advanced data bindings. |
 | [M5: RmlUi-SZ Moonshots & Next-Gen Architecture](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/milestone/5) | **Open** | **7 / 0** | Incremental partial layout dirty-subtree engine, native CSS Grid (`display: grid`), zero-alloc frame arenas & SIMD kernels, untrusted RML/RCSS/asset security sandboxing & memory budgets, built-in HarfBuzz/BiDi + MSDF/SDF fonts, X-Ray live UI profiler & deterministic replay, and opt-in local UI Automation IPC bridge. |
 
 ---
 
-## Shipped in RmlUi-SZ Engineering Waves (13)
+## Shipped in RmlUi-SZ Engineering Waves (18)
+
+### Wave 2 — M1 Completion (100%) & M2 Atlas, Diagnostics, Fuzzing (`f8b16ba1`..`66141a40`)
+
+| RmlUi-SZ Issue | Milestone | Commit | Summary & Verified Impact |
+|---|---|---|---|
+| [#10](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/10) | M1 | `f8b16ba1` | Eliminated Core static container init/destruction order hazards via `ControlledLifetimeResource` (`StyleSheet` decorator scratch, `DecoratorShader` pool, `SystemInterface` clipboard) and `constexpr` lookup tables; added 3-cycle `Initialise()`/`Shutdown()` zero-leak test. |
+| [#3](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/3) | M1 | `ec3b27b0` | Hardened Lua element ownership & lifetime safety with tagged `ScriptPtr`, weak-value `_RMLUI_UNIQUE_REFS` identity table, safe RTTI metatable fallbacks, `__script_ptr` type validation, `ObserverPtr`-backed proxies, and external `lua_State` shutdown release (verified with Lua 5.5 + unit tests). |
+| [#14](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/14) | M2 | `6633ad1d` | Implemented incremental multi-page best-fit shelf-packed font texture atlas allocator (`FontAtlasShelfAllocator` + `FontFaceLayer`) with 1px 4-sided gutters, adaptive 256→1024px page growth, 64-bit byte-size overflow guards, span coalescing on `Free()`, frozen full pages, and 2,500-glyph CJK-scale tests. |
+| [#19](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/19) | M2 | `9903bf4a` | Added `RMLUI_NODISCARD` (`[[nodiscard]]` on C++17+) across factory, ownership-transferring, and fallible public APIs (`Core`, `Context`, `Element`, `ElementDocument`, `Factory`, `RenderInterface`, `RenderManager`, `FileInterface`, `DataModelHandle`, `StyleSheet`, `ScriptPtr`, `ObserverPtr`) and resolved every ignored return across unit tests, visual tests, and all 21 samples under `/WX` & `-Werror`. |
+| [#20](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/20) | M2 | `66141a40` | Added 5-target libFuzzer + standalone smoke suite (`Tests/Fuzz/`), unified bounds-checked TGA decoder (`Backends/RmlUi_Renderer_TGA.h`, fixing heap over-reads across GL2/GL3/DX11/DX12/VK and 24-bit top-down scanline stride corruption in DX11/DX12/VK), fixed 5 parser bugs caught live during fuzzing (`URL::SetURL` empty query crash, `UrlEncode` signed-char UB, `UrlDecode` OOB, `ConstructURL` asserts, `StringUtilities::DecodeRml` lookahead OOB), wired PR ASan+UBSan+LSan fuzz smoke gates, and added nightly `.github/workflows/rmlui-sz-fuzz.yml`. |
 
 ### Wave 1 — M1 Security/Core Fixes & M2 High-Impact Perf (`8189dbaa`..`1cbb6780`)
 
@@ -61,24 +71,18 @@ We audited **155 upstream `mikke89/RmlUi` items** (all **48** open issues, all *
 
 ---
 
-## M1: Security, Safety & Quick-Win Bugfixes (2 Open / 9 Shipped)
+## M1: Security, Safety & Quick-Win Bugfixes (0 Open / 11 Shipped — Complete)
 
-| RmlUi-SZ Issue | Upstream | Priority | Summary |
-|---|---|---|---|
-| [#3](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/3) | [PR #980](https://github.com/mikke89/RmlUi/pull/980) | `high` | Harden Lua binding element data ownership and lifetime safety (`ScriptPtr`). |
-| [#10](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/10) | [PR #883](https://github.com/mikke89/RmlUi/pull/883) | `high` | Eliminate static initialization/destruction order hazards in function-local static containers. |
+All 11 Milestone M1 issues (`#1`–`#11`) have shipped across Engineering Waves 1 and 2. See the Wave 1 and Wave 2 tables above for commit SHAs and verified test coverage.
 
 ---
 
-## M2: Performance, Layout/Render Efficiency & Diagnostics (5 Open / 4 Shipped)
+## M2: Performance, Layout/Render Efficiency & Diagnostics (2 Open / 7 Shipped)
 
 | RmlUi-SZ Issue | Upstream | Priority | Summary |
 |---|---|---|---|
-| [#14](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/14) | [PR #723](https://github.com/mikke89/RmlUi/pull/723), `fontAtlasShelfAllocation_testing` | `high` | Shelf-packed font texture atlas allocation for CJK and large glyph sets. |
 | [#15](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/15) | [PR #999](https://github.com/mikke89/RmlUi/pull/999), [#458](https://github.com/mikke89/RmlUi/issues/458) | `high` | Geometry and draw-call batching for DirectX 12, Vulkan, and OpenGL 3. |
 | [#16](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/16) | [Issue #910](https://github.com/mikke89/RmlUi/issues/910), `gl3_performance` | `high` | Optimize offscreen render layers for tiled GPUs and add viewport/clip-region culling. |
-| [#19](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/19) | *RmlUi-SZ Native* | `high` | Annotate public factory/resource APIs with `[[nodiscard]]` and enforce strict diagnostics. |
-| [#20](https://github.com/Zerg-Institute-for-Superior-Software/RmlUi-SZ/issues/20) | *RmlUi-SZ Native* | `high` | Add libFuzzer targets for RML/XML, RCSS, `DataExpression`, `URL`, and TGA parsers with nightly fuzz CI. |
 
 ---
 
