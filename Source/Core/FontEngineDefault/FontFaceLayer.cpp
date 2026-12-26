@@ -1,10 +1,61 @@
 #include "FontFaceLayer.h"
 #include "../../../Include/RmlUi/Core/RenderManager.h"
 #include "FontFaceHandleDefault.h"
+#include <algorithm>
 #include <string.h>
 #include <type_traits>
 
 namespace Rml {
+
+static void BlitGlyphToPage(byte* page_pixels, Vector2i page_dimensions, const FontAtlasRect& rect, const FontGlyph& glyph, const FontEffect* effect)
+{
+	const int stride = page_dimensions.x * 4;
+	byte* destination = page_pixels + (size_t(rect.y) * size_t(stride) + size_t(rect.x) * 4u);
+
+	if (effect == nullptr)
+	{
+		if (!glyph.bitmap_data)
+			return;
+
+		const byte* source = glyph.bitmap_data;
+		const int copy_width = Math::Min(rect.width, glyph.bitmap_dimensions.x);
+		const int copy_height = Math::Min(rect.height, glyph.bitmap_dimensions.y);
+		const int bytes_per_pixel = (glyph.color_format == ColorFormat::RGBA8 ? 4 : 1);
+		const int src_stride = glyph.bitmap_dimensions.x * bytes_per_pixel;
+
+		for (int j = 0; j < copy_height; ++j)
+		{
+			switch (glyph.color_format)
+			{
+			case ColorFormat::A8:
+			{
+				// Premultiplied alpha: replicate alpha across all four channels.
+				for (int k = 0; k < copy_width; ++k)
+				{
+					const byte alpha = source[k];
+					destination[k * 4 + 0] = alpha;
+					destination[k * 4 + 1] = alpha;
+					destination[k * 4 + 2] = alpha;
+					destination[k * 4 + 3] = alpha;
+				}
+			}
+			break;
+			case ColorFormat::RGBA8:
+			{
+				memcpy(destination, source, size_t(copy_width) * 4u);
+			}
+			break;
+			}
+
+			destination += stride;
+			source += src_stride;
+		}
+	}
+	else
+	{
+		effect->GenerateGlyphTexture(destination, Vector2i(rect.width, rect.height), stride, glyph);
+	}
+}
 
 FontFaceLayer::FontFaceLayer(const SharedPtr<const FontEffect>& _effect) : colour(255, 255, 255)
 {
@@ -17,208 +68,183 @@ FontFaceLayer::~FontFaceLayer() {}
 
 bool FontFaceLayer::Generate(const FontFaceHandleDefault* handle, const FontFaceLayer* clone, bool clone_glyph_origins)
 {
-	// Clear the old layout if it exists.
-	{
-		// @performance: We could be much smarter about this, e.g. such as adding new glyphs to the existing texture layout and textures.
-		// Right now we re-generate the whole thing, including textures.
-		texture_layout = TextureLayout{};
-		character_boxes.clear();
-		textures_owned.clear();
-		textures_ptr = &textures_owned;
-	}
-
 	const FontGlyphMap& glyphs = handle->GetGlyphs();
 
-	// Generate the new layout.
 	if (clone)
 	{
-		// Clone the geometry and textures from the clone layer.
-		character_boxes = clone->character_boxes;
-
-		// Point our textures to the cloned layer's textures.
+		// Share textures with the cloned layer and incrementally populate any newly added characters.
 		textures_ptr = clone->textures_ptr;
+		character_boxes.reserve(glyphs.size());
 
-		// Request the effect (if we have one) and adjust the origins as appropriate.
-		if (effect && !clone_glyph_origins)
+		for (const auto& pair : glyphs)
 		{
-			for (auto& pair : glyphs)
+			const Character character = pair.first;
+			if (character_boxes.find(character) != character_boxes.end())
+				continue;
+
+			auto clone_it = clone->character_boxes.find(character);
+			if (clone_it == clone->character_boxes.end())
+				continue;
+
+			TextureBox box = clone_it->second;
+
+			if (effect && !clone_glyph_origins && box.texture_index >= 0)
 			{
-				Character character = pair.first;
-				const FontGlyph& glyph = pair.second;
-
-				auto it = character_boxes.find(character);
-				if (it == character_boxes.end())
-				{
-					// This can happen if the layers have been dirtied in FontHandleDefault. We will
-					// probably be regenerated soon, just skip the character for now.
-					continue;
-				}
-
-				TextureBox& box = it->second;
-
 				Vector2i glyph_origin = Vector2i(box.origin);
 				Vector2i glyph_dimensions = Vector2i(box.dimensions);
-
-				if (effect->GetGlyphMetrics(glyph_origin, glyph_dimensions, glyph))
+				if (effect->GetGlyphMetrics(glyph_origin, glyph_dimensions, pair.second))
 					box.origin = Vector2f(glyph_origin);
 				else
 					box.texture_index = -1;
 			}
+
+			character_boxes.emplace(character, box);
 		}
+
+		return true;
 	}
-	else
+
+	textures_ptr = &textures_owned;
+
+	struct PendingGlyph {
+		Character character;
+		const FontGlyph* glyph;
+		Vector2i origin;
+		Vector2i dimensions;
+	};
+
+	Vector<PendingGlyph> pending;
+	character_boxes.reserve(glyphs.size());
+
+	int64_t remaining_area = 0;
+
+	// Collect only glyphs that have not yet been packed into the incremental shelf atlas.
+	for (const auto& pair : glyphs)
 	{
-		// Initialise the texture layout for the glyphs.
-		character_boxes.reserve(glyphs.size());
-		for (auto& pair : glyphs)
+		const Character character = pair.first;
+		if (character_boxes.find(character) != character_boxes.end())
+			continue;
+
+		const FontGlyph& glyph = pair.second;
+		Vector2i glyph_origin(0, 0);
+		Vector2i glyph_dimensions = glyph.bitmap_dimensions;
+
+		if (effect)
 		{
-			Character character = pair.first;
-			const FontGlyph& glyph = pair.second;
-
-			Vector2i glyph_origin(0, 0);
-			Vector2i glyph_dimensions = glyph.bitmap_dimensions;
-
-			// Adjust glyph origin / dimensions for the font effect.
-			if (effect)
+			if (!effect->GetGlyphMetrics(glyph_origin, glyph_dimensions, glyph))
 			{
-				if (!effect->GetGlyphMetrics(glyph_origin, glyph_dimensions, glyph))
-					continue;
+				character_boxes.emplace(character, TextureBox{});
+				continue;
 			}
-
-			TextureBox box;
-			box.origin = Vector2f(float(glyph_origin.x + glyph.bearing.x), float(glyph_origin.y - glyph.bearing.y));
-			box.dimensions = Vector2f(glyph_dimensions);
-
-			RMLUI_ASSERT(box.dimensions.x >= 0 && box.dimensions.y >= 0);
-
-			character_boxes[character] = box;
-
-			// Add the character's dimensions into the texture layout engine.
-			texture_layout.AddRectangle((int)character, glyph_dimensions);
 		}
 
-		constexpr int max_texture_dimensions = 1024;
+		TextureBox box;
+		box.origin = Vector2f(float(glyph_origin.x + glyph.bearing.x), float(glyph_origin.y - glyph.bearing.y));
+		box.dimensions = Vector2f(glyph_dimensions);
+		RMLUI_ASSERT(box.dimensions.x >= 0 && box.dimensions.y >= 0);
 
-		// Generate the texture layout; this will position the glyph rectangles efficiently and
-		// allocate the texture data ready for writing.
-		if (!texture_layout.GenerateLayout(max_texture_dimensions))
-			return false;
+		character_boxes.emplace(character, box);
 
-		// Iterate over each rectangle in the layout, copying the glyph data into the rectangle as
-		// appropriate and generating geometry.
-		for (int i = 0; i < texture_layout.GetNumRectangles(); ++i)
+		// Skip empty/invisible glyphs (e.g. space) without consuming atlas space.
+		if (glyph_dimensions.x <= 0 || glyph_dimensions.y <= 0 || (!effect && !glyph.bitmap_data))
+			continue;
+
+		const int pad = atlas.GetPadding();
+		remaining_area += int64_t(glyph_dimensions.x + pad) * int64_t(glyph_dimensions.y + pad);
+		pending.push_back(PendingGlyph{character, &glyph, glyph_origin, glyph_dimensions});
+	}
+
+	if (pending.empty())
+		return true;
+
+	// Sorting the new batch by descending height packs tight horizontal shelves on both initial load and bulk updates.
+	if (pending.size() > 1)
+	{
+		std::sort(pending.begin(), pending.end(), [](const PendingGlyph& a, const PendingGlyph& b) {
+			if (a.dimensions.y != b.dimensions.y)
+				return a.dimensions.y > b.dimensions.y;
+			return a.dimensions.x > b.dimensions.x;
+		});
+	}
+
+	Vector<bool> page_dirty(page_buffers.size(), false);
+	const int pad = atlas.GetPadding();
+
+	for (const PendingGlyph& item : pending)
+	{
+		const FontAtlasRect rect = atlas.Allocate(item.dimensions.x, item.dimensions.y, remaining_area);
+		remaining_area = Math::Max<int64_t>(0, remaining_area - int64_t(item.dimensions.x + pad) * int64_t(item.dimensions.y + pad));
+
+		if (!rect.IsValid())
+			continue;
+
+		// Ensure persistent RGBA8 pixel buffers exist for any newly created atlas pages.
+		while ((int)page_buffers.size() < atlas.GetNumPages())
 		{
-			TextureLayoutRectangle& rectangle = texture_layout.GetRectangle(i);
-			const TextureLayoutTexture& texture = texture_layout.GetTexture(rectangle.GetTextureIndex());
-			Character character = (Character)rectangle.GetId();
-			RMLUI_ASSERT(character_boxes.find(character) != character_boxes.end());
-			TextureBox& box = character_boxes[character];
+			const int new_page_idx = (int)page_buffers.size();
+			const Vector2i page_dim = atlas.GetPageDimensions(new_page_idx);
+			const uint64_t byte_size = FontAtlasShelfAllocator::ComputePageByteSize(page_dim);
+			if (byte_size == 0)
+				return false;
 
-			// Set the character's texture index.
-			box.texture_index = rectangle.GetTextureIndex();
-
-			// Generate the character's texture coordinates.
-			box.texcoords[0].x = float(rectangle.GetPosition().x) / float(texture.GetDimensions().x);
-			box.texcoords[0].y = float(rectangle.GetPosition().y) / float(texture.GetDimensions().y);
-			box.texcoords[1].x = float(rectangle.GetPosition().x + rectangle.GetDimensions().x) / float(texture.GetDimensions().x);
-			box.texcoords[1].y = float(rectangle.GetPosition().y + rectangle.GetDimensions().y) / float(texture.GetDimensions().y);
+			AtlasPageBuffer buffer;
+			buffer.dimensions = page_dim;
+			buffer.pixels.resize(size_t(byte_size), 0);
+			buffer.generation = 0;
+			page_buffers.push_back(std::move(buffer));
+			page_dirty.push_back(true);
 		}
 
-		const FontEffect* effect_ptr = effect.get();
-		const int handle_version = handle->GetVersion();
+		AtlasPageBuffer& page_buf = page_buffers[rect.page_index];
+		BlitGlyphToPage(page_buf.pixels.data(), page_buf.dimensions, rect, *item.glyph, effect.get());
+		page_dirty[rect.page_index] = true;
 
-		// Generate the textures.
-		for (int i = 0; i < texture_layout.GetNumTextures(); ++i)
-		{
-			const int texture_id = i;
+		TextureBox& box = character_boxes[item.character];
+		box.texture_index = rect.page_index;
+		box.texcoords[0].x = float(rect.x) / float(page_buf.dimensions.x);
+		box.texcoords[0].y = float(rect.y) / float(page_buf.dimensions.y);
+		box.texcoords[1].x = float(rect.x + rect.width) / float(page_buf.dimensions.x);
+		box.texcoords[1].y = float(rect.y + rect.height) / float(page_buf.dimensions.y);
+	}
 
-			CallbackTextureFunction texture_callback = [handle, effect_ptr, texture_id, handle_version](
-														   const CallbackTextureInterface& texture_interface) -> bool {
-				Vector2i dimensions;
-				Vector<byte> data;
-				if (!handle->GenerateLayerTexture(data, dimensions, effect_ptr, texture_id, handle_version) || data.empty())
-					return false;
-				if (!texture_interface.GenerateTexture(data, dimensions))
-					return false;
-				return true;
-			};
+	const FontEffect* effect_ptr = effect.get();
 
-			static_assert(std::is_nothrow_move_constructible<CallbackTextureSource>::value,
-				"CallbackTextureSource must be nothrow move constructible so that it can be placed in the vector below.");
+	static_assert(std::is_nothrow_move_constructible<CallbackTextureSource>::value,
+		"CallbackTextureSource must be nothrow move constructible so that it can be placed in the vector below.");
 
+	// Only re-create CallbackTextureSource entries for atlas pages that actually received new glyphs.
+	// Unchanged full pages retain their existing GPU textures without re-blitting or re-uploading.
+	for (int page_idx = 0; page_idx < (int)page_buffers.size(); ++page_idx)
+	{
+		if (!page_dirty[page_idx])
+			continue;
+
+		const uint64_t page_generation = ++page_buffers[page_idx].generation;
+
+		CallbackTextureFunction texture_callback = [handle, effect_ptr, page_idx, page_generation](
+													   const CallbackTextureInterface& texture_interface) -> bool {
+			return handle->UploadLayerTexture(texture_interface, effect_ptr, page_idx, page_generation);
+		};
+
+		if (page_idx < (int)textures_owned.size())
+			textures_owned[page_idx] = CallbackTextureSource(std::move(texture_callback));
+		else
 			textures_owned.emplace_back(std::move(texture_callback));
-		}
 	}
 
 	return true;
 }
 
-bool FontFaceLayer::GenerateTexture(Vector<byte>& texture_data, Vector2i& texture_dimensions, int texture_id, const FontGlyphMap& glyphs)
+bool FontFaceLayer::UploadTexture(const CallbackTextureInterface& texture_interface, int texture_id, uint64_t expected_generation) const
 {
-	if (texture_id < 0 || texture_id > texture_layout.GetNumTextures())
+	if (texture_id < 0 || texture_id >= (int)page_buffers.size())
 		return false;
 
-	// Generate the texture data.
-	texture_data = texture_layout.GetTexture(texture_id).AllocateTexture();
-	texture_dimensions = texture_layout.GetTexture(texture_id).GetDimensions();
+	const AtlasPageBuffer& page_buf = page_buffers[texture_id];
+	if (page_buf.generation != expected_generation || page_buf.pixels.empty())
+		return false;
 
-	for (int i = 0; i < texture_layout.GetNumRectangles(); ++i)
-	{
-		TextureLayoutRectangle& rectangle = texture_layout.GetRectangle(i);
-		Character character = (Character)rectangle.GetId();
-		RMLUI_ASSERT(character_boxes.find(character) != character_boxes.end());
-
-		TextureBox& box = character_boxes[character];
-
-		if (box.texture_index != texture_id)
-			continue;
-
-		auto it = glyphs.find((Character)rectangle.GetId());
-		if (it == glyphs.end())
-			continue;
-
-		const FontGlyph& glyph = it->second;
-
-		if (effect == nullptr)
-		{
-			// Copy the glyph's bitmap data into its allocated texture.
-			if (glyph.bitmap_data)
-			{
-				byte* destination = rectangle.GetTextureData();
-				const byte* source = glyph.bitmap_data;
-				const int num_bytes_per_line = glyph.bitmap_dimensions.x * (glyph.color_format == ColorFormat::RGBA8 ? 4 : 1);
-
-				for (int j = 0; j < glyph.bitmap_dimensions.y; ++j)
-				{
-					switch (glyph.color_format)
-					{
-					case ColorFormat::A8:
-					{
-						// We use premultiplied alpha, so copy the alpha into all four channels.
-						for (int k = 0; k < num_bytes_per_line; ++k)
-							for (int c = 0; c < 4; ++c)
-								destination[k * 4 + c] = source[k];
-					}
-					break;
-					case ColorFormat::RGBA8:
-					{
-						memcpy(destination, source, num_bytes_per_line);
-					}
-					break;
-					}
-
-					destination += rectangle.GetTextureStride();
-					source += num_bytes_per_line;
-				}
-			}
-		}
-		else
-		{
-			effect->GenerateGlyphTexture(rectangle.GetTextureData(), Vector2i(box.dimensions), rectangle.GetTextureStride(), glyph);
-		}
-	}
-
-	return true;
+	return texture_interface.GenerateTexture(page_buf.pixels, page_buf.dimensions);
 }
 
 const FontEffect* FontFaceLayer::GetFontEffect() const

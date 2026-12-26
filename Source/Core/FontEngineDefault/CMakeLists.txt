@@ -2,6 +2,8 @@
 # Using absolute paths to prevent improper interpretation of relative paths Relative paths can be used once the minimum
 # CMake version is greater or equal than CMake 3.13
 target_sources(rmlui_core PRIVATE
+	"${CMAKE_CURRENT_SOURCE_DIR}/FontAtlasShelfAllocator.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/FontAtlasShelfAllocator.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/FontEngineInterfaceDefault.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/FontEngineInterfaceDefault.h"
 	"${CMAKE_CURRENT_SOURCE_DIR}/FontFace.cpp"

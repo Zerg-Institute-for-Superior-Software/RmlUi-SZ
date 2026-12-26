@@ -4,7 +4,8 @@
 #include "../../../Include/RmlUi/Core/FontGlyph.h"
 #include "../../../Include/RmlUi/Core/Geometry.h"
 #include "../../../Include/RmlUi/Core/MeshUtilities.h"
-#include "../TextureLayout.h"
+#include "FontAtlasShelfAllocator.h"
+#include <cstdint>
 
 namespace Rml {
 
@@ -21,19 +22,18 @@ public:
 	FontFaceLayer(const SharedPtr<const FontEffect>& _effect);
 	~FontFaceLayer();
 
-	/// Generates or re-generates the character and texture data for the layer.
+	/// Generates or incrementally updates the character and shelf-packed texture data for the layer.
 	/// @param[in] handle The handle generating this layer.
 	/// @param[in] clone The layer to optionally clone geometry and texture data from.
 	/// @param[in] clone_glyph_origins True to keep the character origins from the cloned layer, false to generate new ones.
 	/// @return True if the layer was generated successfully, false if not.
 	bool Generate(const FontFaceHandleDefault* handle, const FontFaceLayer* clone = nullptr, bool clone_glyph_origins = false);
 
-	/// Generates the texture data for a layer (for the texture database).
-	/// @param[out] texture_data The generated texture data.
-	/// @param[out] texture_dimensions The dimensions of the texture.
-	/// @param[in] texture_id The index of the texture within the layer to generate.
-	/// @param[in] glyphs The glyphs required by the font face handle.
-	bool GenerateTexture(Vector<byte>& texture_data, Vector2i& texture_dimensions, int texture_id, const FontGlyphMap& glyphs);
+	/// Uploads a shelf-packed atlas page directly to the callback texture interface.
+	/// @param[in] texture_interface Target interface receiving texture pixel data.
+	/// @param[in] texture_id The index of the atlas page within the layer.
+	/// @param[in] expected_generation Expected page generation counter to guard against stale callbacks.
+	bool UploadTexture(const CallbackTextureInterface& texture_interface, int texture_id, uint64_t expected_generation) const;
 
 	/// Generates the geometry required to render a single character.
 	/// @param[out] mesh_list An array of meshes this layer will write to. It must be at least as big as the number of textures in this layer.
@@ -81,6 +81,12 @@ private:
 		int texture_index = -1;
 	};
 
+	struct AtlasPageBuffer {
+		Vector2i dimensions = {0, 0};
+		Vector<byte> pixels;
+		uint64_t generation = 0;
+	};
+
 	using CharacterMap = UnorderedMap<Character, TextureBox>;
 	using TextureList = Vector<CallbackTextureSource>;
 
@@ -89,7 +95,8 @@ private:
 	TextureList textures_owned;
 	TextureList* textures_ptr = &textures_owned;
 
-	TextureLayout texture_layout;
+	FontAtlasShelfAllocator atlas;
+	Vector<AtlasPageBuffer> page_buffers;
 	CharacterMap character_boxes;
 	Colourb colour;
 };
