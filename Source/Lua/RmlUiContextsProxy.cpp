@@ -1,7 +1,7 @@
 #include "RmlUiContextsProxy.h"
 #include "Pairs.h"
-#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
+#include <RmlUi/Lua/Context.h>
 
 namespace Rml {
 namespace Lua {

@@ -1,3 +1,6 @@
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/ScriptInterface.h>
 #include <RmlUi/Core/Types.h>
 #include <RmlUi/Lua/LuaType.h>
 #include <RmlUi/Lua/Utilities.h>
@@ -84,6 +87,69 @@ int LuaTypeImpl::newindex(lua_State* L, const char* class_name)
 		lua_pop(L, 1); // not a setter function.
 	lua_pop(L, 2);     // pop __setters and the <Classname> table
 	return 0;
+}
+
+bool LuaTypeImpl::FindUniqueObject(lua_State* L, void* key)
+{
+	lua_getfield(L, LUA_REGISTRYINDEX, UNIQUE_REF_TABLE_NAME);
+	lua_pushlightuserdata(L, key);
+	lua_gettable(L, -2);
+
+	if (lua_isnil(L, -1))
+	{
+		lua_pop(L, 1); // Remove the nil from the stack, but keep the table
+		return false;
+	}
+
+	lua_remove(L, -2); // Object was found, so keep the object but remove the ref table
+	return true;
+}
+
+void LuaTypeImpl::GetRttiMetatable(lua_State* L, const ScriptInterface& obj, ClassId fallback_id)
+{
+	lua_pushlightuserdata(L, obj.GetClassIdentifier());
+	lua_gettable(L, LUA_REGISTRYINDEX);
+	if (!lua_isnil(L, -1))
+		return;
+	lua_pop(L, 1);
+
+	// Fall back through registered base Element classes for C++ subclasses without dedicated Lua bindings
+	// (e.g. ElementImage, ElementProgress, ElementHandle, ElementDebugDocument, or user Element subclasses).
+	if (obj.IsClass(ElementDocument::GetStaticClassIdentifier()))
+	{
+		lua_pushlightuserdata(L, ElementDocument::GetStaticClassIdentifier());
+		lua_gettable(L, LUA_REGISTRYINDEX);
+		if (!lua_isnil(L, -1))
+			return;
+		lua_pop(L, 1);
+	}
+	else if (obj.IsClass(ElementFormControl::GetStaticClassIdentifier()))
+	{
+		lua_pushlightuserdata(L, ElementFormControl::GetStaticClassIdentifier());
+		lua_gettable(L, LUA_REGISTRYINDEX);
+		if (!lua_isnil(L, -1))
+			return;
+		lua_pop(L, 1);
+	}
+
+	lua_pushlightuserdata(L, fallback_id);
+	lua_gettable(L, LUA_REGISTRYINDEX);
+}
+
+void* LuaTypeImpl::CheckScriptPtrUserdata(lua_State* L, int narg)
+{
+	if (lua_type(L, narg) != LUA_TUSERDATA)
+		return nullptr;
+
+	if (!lua_getmetatable(L, narg))
+		return nullptr;
+
+	lua_pushstring(L, "__script_ptr");
+	lua_rawget(L, -2);
+	const bool is_script_ptr = lua_toboolean(L, -1) != 0;
+	lua_pop(L, 2); // pop __script_ptr value and metatable
+
+	return is_script_ptr ? lua_touserdata(L, narg) : nullptr;
 }
 
 } // namespace Lua

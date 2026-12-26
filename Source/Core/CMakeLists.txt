@@ -314,6 +314,7 @@ target_sources(rmlui_core PRIVATE
 	"${PROJECT_SOURCE_DIR}/Include/RmlUi/Core/RenderInterfaceCompatibility.h"
 	"${PROJECT_SOURCE_DIR}/Include/RmlUi/Core/RenderManager.h"
 	"${PROJECT_SOURCE_DIR}/Include/RmlUi/Core/ScriptInterface.h"
+	"${PROJECT_SOURCE_DIR}/Include/RmlUi/Core/ScriptPtr.h"
 	"${PROJECT_SOURCE_DIR}/Include/RmlUi/Core/ScrollTypes.h"
 	"${PROJECT_SOURCE_DIR}/Include/RmlUi/Core/Span.h"
 	"${PROJECT_SOURCE_DIR}/Include/RmlUi/Core/Spritesheet.h"

@@ -1,8 +1,8 @@
 #include "LuaElementInstancer.h"
 #include <RmlUi/Core/Log.h>
 #include <RmlUi/Core/Platform.h>
+#include <RmlUi/Lua/Element.h>
 #include <RmlUi/Lua/Interpreter.h>
-#include <RmlUi/Lua/LuaType.h>
 
 namespace Rml {
 namespace Lua {
@@ -30,8 +30,11 @@ ElementPtr LuaElementInstancer::InstanceElement(Element* /*parent*/, const Strin
 		PushFunctionsTable(L);
 		lua_rawgeti(L, -1, ref_InstanceElement); // push the function
 		lua_pushstring(L, tag.c_str());          // push the tag
-		Interpreter::ExecuteCall(1, 1);          // we pass in a string, and we want to get an Element back
-		ret = std::move(*LuaType<ElementPtr>::check(L, -1));
+		if (Interpreter::ExecuteCall(1, 1)) // we pass in a string, and we want to get an Element back
+		{
+			if (ScriptPtr<Element>* script_ptr = LuaType<Element>::check_script_ptr(L, -1))
+				ret = script_ptr->ReleaseElementPtr();
+		}
 	}
 	else
 	{

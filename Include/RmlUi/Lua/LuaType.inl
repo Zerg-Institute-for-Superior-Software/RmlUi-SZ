@@ -1,18 +1,54 @@
+#include <cstddef>
+
 namespace Rml {
 namespace Lua {
 
 	template <typename T>
+	void LuaTypeMetatable<T, typename std::enable_if<has_custom_rtti<T>::value>::type>::Register(lua_State* L)
+	{
+		lua_newtable(L);
+		lua_pushlightuserdata(L, T::GetStaticClassIdentifier());
+		lua_pushvalue(L, -2);
+		lua_settable(L, LUA_REGISTRYINDEX);
+	}
+
+	template <typename T>
+	void LuaTypeMetatable<T, typename std::enable_if<has_custom_rtti<T>::value>::type>::Get(lua_State* L, const T& obj)
+	{
+		LuaTypeImpl::GetRttiMetatable(L, obj, T::GetStaticClassIdentifier());
+	}
+
+	template <typename T>
+	void LuaTypeMetatable<T, typename std::enable_if<!has_custom_rtti<T>::value>::type>::Register(lua_State* L)
+	{
+		luaL_newmetatable(L, GetTClassName<T>());
+	}
+
+	template <typename T>
+	void LuaTypeMetatable<T, typename std::enable_if<!has_custom_rtti<T>::value>::type>::Get(lua_State* L, const T& /*obj*/)
+	{
+		luaL_getmetatable(L, GetTClassName<T>());
+	}
+
+	template <typename T>
+	void LuaTypeMetatable<T, typename std::enable_if<!has_custom_rtti<T>::value>::type>::GetByType(lua_State* L)
+	{
+		luaL_getmetatable(L, GetTClassName<T>());
+	}
+
+	template <typename T>
 	void LuaType<T>::Register(lua_State* L)
 	{
+		using storage_type = typename LuaTypeTraits<T>::storage_type;
+		static_assert(is_complete<T>::value, "Cannot register an incomplete type");
+		static_assert(alignof(storage_type) <= alignof(std::max_align_t), "LuaType storage alignment exceeds Lua userdata alignment");
+
 		// for annotations, starting at 1, but it is a relative value, not always 1
 		lua_newtable(L);             //[1] = table
 		int methods = lua_gettop(L); // methods = 1
 
-		luaL_newmetatable(L, GetTClassName<T>()); //[2] = metatable named <ClassName>, referred in here by ClassMT
-		int metatable = lua_gettop(L);            // metatable = 2
-
-		luaL_newmetatable(L, "DO NOT TRASH"); //[3] = metatable named "DO NOT TRASH"
-		lua_pop(L, 1);                        // remove the above metatable -> [-1 = 2]
+		LuaTypeMetatable<T>::Register(L); //[2] = metatable referred in here by ClassMT
+		int metatable = lua_gettop(L);    // metatable = 2
 
 		// store method table in globals so that scripts can add functions written in Lua
 		lua_pushvalue(L, methods);            //[methods = 1] -> [3] = copy (reference) of methods table
@@ -28,14 +64,32 @@ namespace Lua {
 		lua_pushcfunction(L, newindex);
 		lua_setfield(L, metatable, "__newindex");
 
-		lua_pushcfunction(L, gc_T);
-		lua_setfield(L, metatable, "__gc");
+		// Skip registering a garbage collector function for non-owned or trivially destructible storage types
+		if constexpr (LuaTypeTraits<T>::lua_owned && !std::is_trivially_destructible_v<storage_type>)
+		{
+			lua_pushcfunction(L, gc_T);
+			lua_setfield(L, metatable, "__gc");
+		}
 
 		lua_pushcfunction(L, tostring_T);
 		lua_setfield(L, metatable, "__tostring");
 
-		lua_pushcfunction(L, eq_T);
-		lua_setfield(L, metatable, "__eq");
+		// If unique refs are enabled, objects will be equal due to being the same userdata
+		if constexpr (!LuaTypeTraits<T>::unique_refs)
+		{
+			lua_pushcfunction(L, eq_T);
+			lua_setfield(L, metatable, "__eq");
+		}
+
+		if constexpr (LuaTypeTraits<T>::use_script_ptr)
+		{
+			lua_pushboolean(L, 1);
+			lua_setfield(L, metatable, "__script_ptr");
+		}
+
+		// Allow type to be read from the metatable
+		lua_pushstring(L, GetTClassName<T>());
+		lua_setfield(L, metatable, "__type");
 
 		ExtraInit<T>(L, metatable); // optionally implemented by individual types
 
@@ -48,63 +102,222 @@ namespace Lua {
 	}
 
 	template <typename T>
-	int LuaType<T>::push(lua_State* L, T* obj, bool gc)
+	void LuaType<T>::push(lua_State* L, T* obj)
 	{
-		// for annotations, starting at index 1, but it is a relative number, not always 1
 		if (!obj)
 		{
 			lua_pushnil(L);
-			return lua_gettop(L);
+			return;
 		}
-		luaL_getmetatable(L, GetTClassName<T>()); // lookup metatable in Lua registry ->[1] = metatable of <ClassName>
-		if (lua_isnil(L, -1))
-			luaL_error(L, "%s missing metatable", GetTClassName<T>());
-		int mt = lua_gettop(L);                             // mt = 1
-		T** ptrHold = (T**)lua_newuserdata(L, sizeof(T**)); //->[2] = empty userdata
-		int ud = lua_gettop(L);                             // ud = 2
-		if (ptrHold != nullptr)
-		{
-			*ptrHold = obj;
-			lua_pushvalue(L, mt);    // ->[3] = copy of [1]
-			lua_setmetatable(L, -2); //[-2 = 2] -> [2]'s metatable = [3]; pop [3]
-			lua_getfield(L, LUA_REGISTRYINDEX, "DO NOT TRASH"); //->[3] = value returned from function
-			if (lua_isnil(L, -1))                               // if [3] hasn't been created yet, then create it
-			{
-				luaL_newmetatable(L, "DO NOT TRASH"); //[4] = the new metatable
-				lua_pop(L, 1);                        // pop [4]
-			}
-			lua_pop(L, 1);                                      // pop [3]
-			lua_getfield(L, LUA_REGISTRYINDEX, "DO NOT TRASH"); //->[3] = value returned from function
-			if (gc == false)                                    // if we shouldn't garbage collect it, then put its address in to [3]
-			{
-				lua_pushlightuserdata(L, ptrHold); // ->[4] = userdata address as key
-				lua_pushboolean(L, 1);             // ->[5] = true
-				lua_rawset(L, -3);                 // represents t[k] = v, [-3 = 3] = t -> v = [5], k = [4]; pop [5] and [4]
-			}
-			else
-			{
-				// In case this is an address that has been pushed
-				// to lua before, we need to set it to nil
-				lua_pushlightuserdata(L, ptrHold); // ->[4] = userdata address as key
-				lua_pushnil(L);                    // ->[5] = nil
-				lua_rawset(L, -3);                 // represents t[k] = v, [-3 = 3] = t -> v = [5], k = [4]; pop [5] and [4]
-			}
 
-			lua_pop(L, 1); // -> pop [3]
+		push(L, *obj);
+	}
+
+	template <typename T>
+	void LuaType<T>::push(lua_State* L, T& obj)
+	{
+		using storage_type = typename LuaTypeTraits<T>::storage_type;
+		static_assert(is_complete<T>::value, "Cannot push an incomplete type");
+
+		if constexpr (LuaTypeTraits<T>::unique_refs)
+		{
+			if (LuaTypeImpl::FindUniqueObject(L, &obj))
+				return;
 		}
-		lua_settop(L, ud);  //[ud = 2] -> remove everything that is above 2, top = [2]
-		lua_replace(L, mt); //[mt = 1] -> move [2] to pos [1], and pop previous [1]
-		lua_settop(L, mt);  // remove everything above [1]
-		return mt;          // index of userdata containing pointer to T object
+
+		// Fetch and validate metatable BEFORE allocating or constructing userdata.
+		LuaTypeMetatable<T>::Get(L, obj);
+		if (lua_isnil(L, -1))
+		{
+			lua_pop(L, LuaTypeTraits<T>::unique_refs ? 2 : 1);
+			luaL_error(L, "%s missing metatable", GetTClassName<T>());
+			return;
+		}
+
+		auto ptrHold = reinterpret_cast<storage_type*>(lua_newuserdata(L, sizeof(storage_type)));
+		if (!ptrHold)
+		{
+			lua_pop(L, LuaTypeTraits<T>::unique_refs ? 2 : 1);
+			return;
+		}
+
+		if constexpr (LuaTypeTraits<T>::lua_owned)
+			ptrHold = ::new (ptrHold) storage_type(obj);
+		else
+			ptrHold = ::new (ptrHold) storage_type(&obj);
+
+		// Stack: [UniqueRefs?], metatable, ptrHold -> attach metatable to ptrHold
+		lua_insert(L, -2);       // [UniqueRefs?], ptrHold, metatable
+		lua_setmetatable(L, -2); // [UniqueRefs?], ptrHold
+
+		if constexpr (LuaTypeTraits<T>::unique_refs)
+		{
+			lua_pushlightuserdata(L, &obj);
+			lua_pushvalue(L, -2); // Copy ptrHold
+			lua_settable(L, -4);  // [-4] = UniqueRefs, [-3] = ptrHold, [-2] = &obj, [-1] = ptrHold
+			lua_remove(L, -2);    // Remove UniqueRefs
+		}
+	}
+
+	template <typename T>
+	void LuaType<T>::push(lua_State* L, ElementPtr&& ptr)
+	{
+		using storage_type = typename LuaTypeTraits<T>::storage_type;
+		static_assert(is_complete<T>::value, "Cannot push an incomplete type");
+		static_assert(LuaTypeTraits<T>::use_script_ptr, "Can only push ElementPtr for use_script_ptr types");
+
+		if (!ptr)
+		{
+			lua_pushnil(L);
+			return;
+		}
+
+		auto& obj = *ptr;
+
+		if constexpr (LuaTypeTraits<T>::unique_refs)
+		{
+			if (LuaTypeImpl::FindUniqueObject(L, &obj))
+			{
+				auto scriptPtr = reinterpret_cast<storage_type*>(lua_touserdata(L, -1));
+				*scriptPtr = std::move(ptr);
+				return;
+			}
+		}
+
+		// Fetch and validate metatable BEFORE allocating userdata or moving ownership.
+		LuaTypeMetatable<T>::Get(L, obj);
+		if (lua_isnil(L, -1))
+		{
+			lua_pop(L, LuaTypeTraits<T>::unique_refs ? 2 : 1);
+			ptr.reset(); // Release cleanly before luaL_error longjmp
+			luaL_error(L, "%s missing metatable", GetTClassName<T>());
+			return;
+		}
+
+		auto ptrHold = reinterpret_cast<storage_type*>(lua_newuserdata(L, sizeof(storage_type)));
+		if (!ptrHold)
+		{
+			lua_pop(L, LuaTypeTraits<T>::unique_refs ? 2 : 1);
+			return;
+		}
+
+		ptrHold = ::new (ptrHold) storage_type(std::move(ptr));
+
+		// Stack: [UniqueRefs?], metatable, ptrHold -> attach metatable to ptrHold
+		lua_insert(L, -2);       // [UniqueRefs?], ptrHold, metatable
+		lua_setmetatable(L, -2); // [UniqueRefs?], ptrHold
+
+		if constexpr (LuaTypeTraits<T>::unique_refs)
+		{
+			lua_pushlightuserdata(L, &obj);
+			lua_pushvalue(L, -2); // Copy ptrHold
+			lua_settable(L, -4);  // [-4] = UniqueRefs, [-3] = ptrHold, [-2] = &obj, [-1] = ptrHold
+			lua_remove(L, -2);    // Remove UniqueRefs
+		}
+	}
+
+	template <typename T>
+	template <typename... Args>
+	void LuaType<T>::emplace(lua_State* L, Args&&... args)
+	{
+		using storage_type = typename LuaTypeTraits<T>::storage_type;
+		static_assert(is_complete<T>::value, "Cannot emplace an incomplete type");
+
+		if constexpr (!has_custom_rtti<T>::value)
+		{
+			LuaTypeMetatable<T>::GetByType(L);
+			if (lua_isnil(L, -1))
+			{
+				lua_pop(L, 1);
+				luaL_error(L, "%s missing metatable", GetTClassName<T>());
+				return;
+			}
+		}
+
+		auto ptrHold = reinterpret_cast<storage_type*>(lua_newuserdata(L, sizeof(storage_type)));
+		if (!ptrHold)
+		{
+			if constexpr (!has_custom_rtti<T>::value)
+				lua_pop(L, 1);
+			return;
+		}
+
+		if constexpr (std::is_aggregate_v<storage_type>)
+			ptrHold = ::new (ptrHold) storage_type{std::forward<Args>(args)...};
+		else
+			ptrHold = ::new (ptrHold) storage_type(std::forward<Args>(args)...);
+
+		T* obj;
+		if constexpr (LuaTypeTraits<T>::use_script_ptr)
+			obj = static_cast<T*>(ptrHold->get());
+		else
+			obj = static_cast<T*>(ptrHold);
+
+		if constexpr (has_custom_rtti<T>::value)
+		{
+			LuaTypeMetatable<T>::Get(L, *obj);
+			if (lua_isnil(L, -1))
+			{
+				if constexpr (LuaTypeTraits<T>::lua_owned && !std::is_trivially_destructible_v<storage_type>)
+					ptrHold->~storage_type();
+				lua_pop(L, 2);
+				luaL_error(L, "%s missing metatable", GetTClassName<T>());
+				return;
+			}
+		}
+		else
+		{
+			// Stack: metatable, ptrHold -> swap so metatable is on top
+			lua_insert(L, -2);
+		}
+
+		lua_setmetatable(L, -2); // [-2] = ptrHold, [-1] = metatable
+
+		if constexpr (LuaTypeTraits<T>::unique_refs)
+		{
+			lua_getfield(L, LUA_REGISTRYINDEX, UNIQUE_REF_TABLE_NAME);
+			lua_pushlightuserdata(L, obj);
+			lua_pushvalue(L, -3); // Copy ptrHold
+			lua_settable(L, -3);  // [-4] = ptrHold, [-3] = UniqueRefs, [-2] = obj, [-1] = ptrHold
+			lua_pop(L, 1);        // Remove unique ref table from stack
+		}
 	}
 
 	template <typename T>
 	T* LuaType<T>::check(lua_State* L, int narg)
 	{
-		T** ptrHold = static_cast<T**>(lua_touserdata(L, narg));
-		if (ptrHold == nullptr)
-			return nullptr;
-		return (*ptrHold);
+		using storage_type = typename LuaTypeTraits<T>::storage_type;
+
+		if constexpr (LuaTypeTraits<T>::use_script_ptr)
+		{
+			auto ptrHold = reinterpret_cast<storage_type*>(LuaTypeImpl::CheckScriptPtrUserdata(L, narg));
+			if (ptrHold == nullptr)
+				return nullptr;
+			return static_cast<T*>(ptrHold->get());
+		}
+		else
+		{
+			if (lua_type(L, narg) != LUA_TUSERDATA)
+				return nullptr;
+
+			auto ptrHold = reinterpret_cast<storage_type*>(lua_touserdata(L, narg));
+			if (ptrHold == nullptr)
+				return nullptr;
+
+			if constexpr (LuaTypeTraits<T>::lua_owned)
+				return static_cast<T*>(ptrHold);
+			else
+				return *static_cast<T**>(ptrHold);
+		}
+	}
+
+	template <typename T>
+	template <typename U>
+	typename LuaTypeTraits<U>::storage_type* LuaType<T>::check_script_ptr(lua_State* L, int narg)
+	{
+		using storage_type = typename LuaTypeTraits<U>::storage_type;
+		static_assert(LuaTypeTraits<U>::use_script_ptr, "check_script_ptr requires a ScriptPtr-backed LuaType");
+		return reinterpret_cast<storage_type*>(LuaTypeImpl::CheckScriptPtrUserdata(L, narg));
 	}
 
 	// private members
@@ -131,39 +344,45 @@ namespace Lua {
 	template <typename T>
 	int LuaType<T>::gc_T(lua_State* L)
 	{
-		T* obj = check(L, 1); //[1] = this userdata
-		if (obj == nullptr)
-			return 0;
+		using storage_type = typename LuaTypeTraits<T>::storage_type;
 
-		lua_getfield(L, LUA_REGISTRYINDEX, "DO NOT TRASH"); //->[2] = return value from this
-		if (lua_istable(L, -1))                             //[-1 = 2], if it is a table
+		if constexpr (LuaTypeTraits<T>::lua_owned)
 		{
-			void* ptrHold = lua_touserdata(L, 1);
-			lua_pushlightuserdata(L, ptrHold); // ->[3] = userdata address as key
-			lua_rawget(L, -2);  //[-1 = 2] -> [3] = the value returned from if <ClassName> exists in the table to not gc
-			if (lua_isnoneornil(L, -1)) //[-1 = 3] if it doesn't exist, then we are free to garbage collect c++ side
+			if (lua_type(L, 1) == LUA_TUSERDATA)
 			{
-				delete obj;
-				obj = nullptr;
-
-				// Change the field to not gc the next time we encounter this pointer. This may be necessary in case the
-				// just deleted object shared an address with a previously deleted (non-GCed) object, the latter which
-				// this function will be called upon later.
-				lua_pushlightuserdata(L, ptrHold); // ->[4] = userdata address as key
-				lua_pushboolean(L, 1);             // ->[5] = true
-				lua_rawset(L, -4);                 // represents t[k] = v, [-4 = 2] = t -> v = [5], k = [4]; pop [5] and [4]
+				auto ptrHold = reinterpret_cast<storage_type*>(lua_touserdata(L, 1));
+				if (ptrHold)
+					ptrHold->~storage_type();
 			}
 		}
-		lua_pop(L, 3); // balance function
+
 		return 0;
 	}
 
 	template <typename T>
 	int LuaType<T>::tostring_T(lua_State* L)
 	{
+		using storage_type = typename LuaTypeTraits<T>::storage_type;
+
 		char buff[max_pointer_string_size];
-		T** ptrHold = (T**)lua_touserdata(L, 1);
-		void* obj = static_cast<void*>(*ptrHold);
+		if (lua_type(L, 1) != LUA_TUSERDATA)
+		{
+			lua_pushstring(L, "nil");
+			return 1;
+		}
+		auto ptrHold = reinterpret_cast<storage_type*>(lua_touserdata(L, 1));
+		void* obj = nullptr;
+
+		if (ptrHold)
+		{
+			if constexpr (LuaTypeTraits<T>::use_script_ptr)
+				obj = reinterpret_cast<void*>(ptrHold->get());
+			else if constexpr (LuaTypeTraits<T>::lua_owned)
+				obj = reinterpret_cast<void*>(ptrHold);
+			else
+				obj = reinterpret_cast<void*>(*ptrHold);
+		}
+
 		snprintf(buff, max_pointer_string_size, "%p", obj);
 		lua_pushfstring(L, "%s (%s)", GetTClassName<T>(), buff);
 		return 1;

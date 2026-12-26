@@ -17,7 +17,12 @@ int CastFromElementTo(lua_State* L)
 {
 	Element* ele = LuaType<Element>::check(L, 1);
 	RMLUI_CHECK_OBJ(ele);
-	LuaType<ToType>::push(L, (ToType*)ele, false);
+	if (!rmlui_dynamic_cast<ToType*>(ele))
+	{
+		lua_pushnil(L);
+		return 1;
+	}
+	lua_pushvalue(L, 1);
 	return 1;
 }
 

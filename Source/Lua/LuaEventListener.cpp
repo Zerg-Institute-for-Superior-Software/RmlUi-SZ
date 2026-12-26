@@ -1,12 +1,12 @@
 #include "LuaEventListener.h"
-#include <RmlUi/Core/Element.h>
+#include <RmlUi/Lua/Document.h>
+#include <RmlUi/Lua/Element.h>
+#include <RmlUi/Lua/Event.h>
 #include <RmlUi/Lua/Interpreter.h>
-#include <RmlUi/Lua/LuaType.h>
 #include <RmlUi/Lua/Utilities.h>
 
 namespace Rml {
 namespace Lua {
-typedef ElementDocument Document;
 
 static int PushEventListenerFunctionsTable(lua_State* L)
 {
@@ -123,9 +123,9 @@ void LuaEventListener::ProcessEvent(Event& event)
 		return;
 	}
 	lua_rawgeti(L, -1, luaFuncRef);
-	LuaType<Event>::push(L, &event, false);
-	LuaType<Element>::push(L, attached, false);
-	LuaType<Document>::push(L, owner_document, false);
+	LuaType<Event>::push(L, event);
+	LuaType<Element>::push(L, attached);
+	LuaType<Document>::push(L, owner_document);
 
 	Interpreter::ExecuteCall(3, 0); // call the function at the top of the stack with 3 arguments
 

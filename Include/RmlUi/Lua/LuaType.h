@@ -3,6 +3,8 @@
 #include "Header.h"
 #include "IncludeLua.h"
 
+#include <RmlUi/Core/ScriptPtr.h>
+
 // As an example, if you used this macro like
 // RMLUI_LUAMETHOD(Unit,GetId)
 // it would result in code that looks like
@@ -54,11 +56,9 @@ types.*/
 		return type##Setters;             \
 	}
 
-/** Used to remove repetitive typing at the cost of flexibility. It creates function prototypes for
-getting the name of the type, method tables, and if it is reference counted.
-When you use this, you either must also use
-the RMLUI_LUATYPE_DEFINE macro, or make sure that the function signatures are @em exact.*/
-#define RMLUI_LUATYPE_DECLARE(type)                     \
+/** Declares only the functions related to defining a LuaType, allowing the user to define the LuaTypeTraits
+manually */
+#define RMLUI_LUATYPE_DECLARE_FUNCTIONS(type)           \
 	template <>                                         \
 	RMLUILUA_API const char* GetTClassName<type>();     \
 	template <>                                         \
@@ -68,8 +68,50 @@ the RMLUI_LUATYPE_DEFINE macro, or make sure that the function signatures are @e
 	template <>                                         \
 	RMLUILUA_API luaL_Reg* SetAttrTable<type>();
 
+/** Used to remove repetitive typing at the cost of flexibility. It creates function prototypes for
+getting the name of the type, method tables, and if it is reference counted.
+When you use this, you either must also use
+the RMLUI_LUATYPE_DEFINE macro, or make sure that the function signatures are @em exact.*/
+#define RMLUI_LUATYPE_DECLARE(type)                         \
+	template <>                                             \
+	struct LuaTypeTraits<type> {                            \
+		static constexpr const bool use_script_ptr = false; \
+		static constexpr const bool lua_owned = true;       \
+		static constexpr const bool unique_refs = false;    \
+		using storage_type = type;                          \
+	};                                                      \
+	RMLUI_LUATYPE_DECLARE_FUNCTIONS(type)
+
+/** Declares a type as "external" to the Lua environment, meaning that Lua does not interact with its lifetime
+at all */
+#define RMLUI_LUATYPE_DECLARE_EXTERNAL(type)                \
+	template <>                                             \
+	struct LuaTypeTraits<type> {                            \
+		static constexpr const bool use_script_ptr = false; \
+		static constexpr const bool lua_owned = false;      \
+		static constexpr const bool unique_refs = false;    \
+		using storage_type = type*;                         \
+	};                                                      \
+	RMLUI_LUATYPE_DECLARE_FUNCTIONS(type)
+
+/** Identical to RMLUI_LUATYPE_DECLARE, except that it declares the type as managed via ScriptPtr<baseType>. */
+#define RMLUI_LUATYPE_DECLARE_SCRIPT_PTR(type, baseType)   \
+	template <>                                            \
+	struct LuaTypeTraits<type> {                           \
+		static constexpr const bool use_script_ptr = true; \
+		static constexpr const bool lua_owned = true;      \
+		static constexpr const bool unique_refs = true;    \
+		using storage_type = ScriptPtr<baseType>;          \
+	};                                                     \
+	RMLUI_LUATYPE_DECLARE_FUNCTIONS(type)
+
 namespace Rml {
+class ScriptInterface;
+
 namespace Lua {
+	// Name of the table in the Lua registry containing unique ref objects
+	constexpr const char* UNIQUE_REF_TABLE_NAME = "_RMLUI_UNIQUE_REFS";
+
 	// replacement for luaL_Reg that uses a different function pointer signature, but similar syntax
 	template <typename T>
 	struct RMLUILUA_API RegType {
@@ -98,6 +140,34 @@ namespace Lua {
 	template <typename T>
 	RMLUILUA_API void ExtraInit(lua_State* L, int metatable_index);
 
+	/** Defines metadata about T for how its data should be managed. */
+	template <typename>
+	struct LuaTypeTraits;
+
+	/** Helper type to register and bind metatables for types, depending on whether or not they
+	use the custom RTTI system. RTTI-enabled types have their metatable placed in the registry keyed to
+	their ClassIdentifier as a lightuserdata. */
+	template <typename, typename = void>
+	struct LuaTypeMetatable;
+
+	template <typename T>
+	struct LuaTypeMetatable<T, typename std::enable_if<has_custom_rtti<T>::value>::type> {
+		/** Registers the metatable for T in the Lua registry to T::GetStaticClassIdentifier() */
+		static void Register(lua_State* L);
+		/** Fetches the metatable keyed to obj.GetClassIdentifier(), falling back through known base classes */
+		static void Get(lua_State* L, const T& obj);
+	};
+
+	template <typename T>
+	struct LuaTypeMetatable<T, typename std::enable_if<!has_custom_rtti<T>::value>::type> {
+		/** Registers the metatable for T in the Lua registry to GetTClassName<T>() */
+		static void Register(lua_State* L);
+		/** Fetches the metatable keyed to GetTClassName<T>() */
+		static void Get(lua_State* L, const T& obj);
+		/** Fetches the metatable keyed to GetTClassName<T>() without an object instance */
+		static void GetByType(lua_State* L);
+	};
+
 	/**
 	    This is mostly the definition of the Lua userdata that C++ gives to the user, plus
 	    some helper functions.
@@ -113,27 +183,32 @@ namespace Lua {
 		} RegType;
 
 		/** Registers the type T as a type in the Lua global namespace by creating a
-		 metatable with the same name as the class, setting the metatmethods, and adding the
+		 metatable with the same name as the class, setting the metamethods, and adding the
 		 functions from _regfunctions */
 		static inline void Register(lua_State* L);
-		/** Pushes on to the Lua stack a userdata representing a pointer of T
-		@param obj[in] The object to push to the stack
-		@param gc[in] If the obj should be deleted or decrease reference count upon the garbage collection
-		metamethod being called from the object in Lua
-		@return Position on the stack where the userdata resides   */
-		static inline int push(lua_State* L, T* obj, bool gc = false);
+		/** Pushes on to the Lua stack a userdata representing T */
+		static inline void push(lua_State* L, T* obj);
+		static inline void push(lua_State* L, T& obj);
+		static inline void push(lua_State* L, ElementPtr&& ptr);
+
+		/** Identical to push, but constructs a new object in place with the given args. */
+		template <typename... Args>
+		static inline void emplace(lua_State* L, Args&&... args);
+
 		/** Statically casts the item at the position on the Lua stack
 		@param narg[in] Position of the item to cast on the Lua stack
 		@return A pointer to an object of type T or @c nullptr   */
 		static inline T* check(lua_State* L, int narg);
 
+		/** Validates that the item at narg is a ScriptPtr userdata and returns a pointer to its storage, or nullptr. */
+		template <typename U = T>
+		static inline typename LuaTypeTraits<U>::storage_type* check_script_ptr(lua_State* L, int narg);
+
 		/** For calling a C closure with upvalues. Used by the functions defined by RegType
 		@return The value that RegType.func returns   */
 		static inline int thunk(lua_State* L);
 		// these are metamethods
-		/** The __gc metamethod. If the object was pushed by push(lua_State*,T*,bool) with the third
-		argument as true, it will either decrease the reference count or call delete depending on if
-		the type is reference counted. If the third argument to push was false, then this does nothing.
+		/** The __gc metamethod. Invokes the destructor of Lua-owned userdata storage.
 		@return 0, since it pushes nothing on to the stack*/
 		static inline int gc_T(lua_State* L);
 		/** The __tostring metamethod.
@@ -142,13 +217,13 @@ namespace Lua {
 		/** The __eq metamethod. Facilitates equality tests with C++-side pointers  */
 		static inline int eq_T(lua_State* L);
 		/** The __index metamethod. Called whenever the user attempts to access a variable that is
-		not in the immediate table. This handles the method calls and calls tofunctions in __getters    */
+		not in the immediate table. This handles the method calls and calls to functions in __getters    */
 		static inline int index(lua_State* L);
 		/** The __newindex metamethod. Called when the user attempts to set a variable that is not
-		int the immediate table. This handles the calls to functions in __setters  */
+		in the immediate table. This handles the calls to functions in __setters  */
 		static inline int newindex(lua_State* L);
 
-		/** Registers methods,getters,and setters to the type. In Lua, the methods exist in the Type name's
+		/** Registers methods, getters, and setters to the type. In Lua, the methods exist in the Type name's
 		metatable, and the getters exist in __getters and setters in __setters. The reason for __getters and __setters
 		is to have the objects use a 'dot' syntax for properties and a 'colon' syntax for methods.*/
 		static inline void _regfunctions(lua_State* L, int meta, int method);
@@ -162,6 +237,17 @@ namespace Lua {
 	namespace LuaTypeImpl {
 		RMLUILUA_API int index(lua_State* L, const char* class_name);
 		RMLUILUA_API int newindex(lua_State* L, const char* class_name);
+
+		/** Tries to find an object with the given key in the unique ref storage. If it is found, only
+		the object is left on the stack. Otherwise, leaves the unique ref table on the stack.
+		@return Whether an object matching key was found */
+		RMLUILUA_API bool FindUniqueObject(lua_State* L, void* key);
+
+		/** Pushes the metatable for an RTTI-enabled object, falling back through registered base classes to fallback_id. */
+		RMLUILUA_API void GetRttiMetatable(lua_State* L, const ScriptInterface& obj, ClassId fallback_id);
+
+		/** Validates that stack slot narg is a full userdata backed by a ScriptPtr and returns its raw pointer, or nullptr. */
+		RMLUILUA_API void* CheckScriptPtrUserdata(lua_State* L, int narg);
 	} // namespace LuaTypeImpl
 
 } // namespace Lua

@@ -22,6 +22,7 @@ int ElementAttributesProxy__index(lua_State* L)
 	{
 		ElementAttributesProxy* obj = LuaType<ElementAttributesProxy>::check(L, 1);
 		RMLUI_CHECK_OBJ(obj);
+		RMLUI_CHECK_OBJ(obj->owner);
 		const char* key = lua_tostring(L, 2);
 		Variant* attr = obj->owner->GetAttribute(key);
 		PushVariant(L, attr); // Utilities.h
@@ -35,6 +36,7 @@ int ElementAttributesProxy__pairs(lua_State* L)
 {
 	ElementAttributesProxy* obj = LuaType<ElementAttributesProxy>::check(L, 1);
 	RMLUI_CHECK_OBJ(obj);
+	RMLUI_CHECK_OBJ(obj->owner);
 	return MakePairs(L, obj->owner->GetAttributes());
 }
 

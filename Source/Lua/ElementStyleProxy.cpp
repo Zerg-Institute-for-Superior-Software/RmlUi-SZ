@@ -30,6 +30,7 @@ int ElementStyleProxy__index(lua_State* L)
 	{
 		ElementStyleProxy* es = LuaType<ElementStyleProxy>::check(L, 1);
 		RMLUI_CHECK_OBJ(es);
+		RMLUI_CHECK_OBJ(es->owner);
 		const Property* prop = es->owner->GetProperty(lua_tostring(L, 2));
 		RMLUI_CHECK_OBJ(prop)
 		lua_pushstring(L, prop->ToString().c_str());
@@ -47,6 +48,7 @@ int ElementStyleProxy__newindex(lua_State* L)
 	//[1] = obj, [2] = key, [3] = value
 	ElementStyleProxy* es = LuaType<ElementStyleProxy>::check(L, 1);
 	RMLUI_CHECK_OBJ(es);
+	RMLUI_CHECK_OBJ(es->owner);
 	int keytype = lua_type(L, 2);
 	int valuetype = lua_type(L, 3);
 	if (keytype == LUA_TSTRING)
@@ -119,6 +121,7 @@ int ElementStyleProxy__pairs(lua_State* L)
 {
 	ElementStyleProxy* obj = LuaType<ElementStyleProxy>::check(L, 1);
 	RMLUI_CHECK_OBJ(obj);
+	RMLUI_CHECK_OBJ(obj->owner);
 	ElementStyleProxyPairs::constructor(L, obj);
 	return 1;
 }

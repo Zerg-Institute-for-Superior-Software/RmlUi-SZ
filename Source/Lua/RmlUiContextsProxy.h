@@ -7,7 +7,7 @@ namespace Rml {
 namespace Lua {
 // where owner is the Element that we should look up information from
 struct RmlUiContextsProxy {
-	void* nothing;
+	void* nothing = nullptr;
 };
 
 template <>

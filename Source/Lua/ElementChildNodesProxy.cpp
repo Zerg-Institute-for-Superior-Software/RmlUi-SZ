@@ -1,6 +1,6 @@
 #include "ElementChildNodesProxy.h"
-#include "Element.h"
 #include "Pairs.h"
+#include <RmlUi/Lua/Element.h>
 
 namespace Rml {
 namespace Lua {
@@ -27,9 +27,10 @@ int ElementChildNodesProxy__index(lua_State* L)
 	{
 		ElementChildNodesProxy* obj = LuaType<ElementChildNodesProxy>::check(L, 1);
 		RMLUI_CHECK_OBJ(obj);
+		RMLUI_CHECK_OBJ(obj->owner);
 		int key = (int)luaL_checkinteger(L, 2);
 		Element* child = obj->owner->GetChild(key - 1);
-		LuaType<Element>::push(L, child, false);
+		LuaType<Element>::push(L, child);
 		return 1;
 	}
 	else
@@ -45,8 +46,8 @@ int ElementChildNodesProxy__len(lua_State* L)
 {
 	ElementChildNodesProxy* obj = LuaType<ElementChildNodesProxy>::check(L, 1);
 	RMLUI_CHECK_OBJ(obj);
+	RMLUI_CHECK_OBJ(obj->owner);
 	lua_pushinteger(L, obj->owner->GetNumChildren());
-	;
 	return 1;
 }
 

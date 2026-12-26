@@ -8,7 +8,7 @@ class Element;
 
 namespace Lua {
 struct ElementStyleProxy {
-	Element* owner;
+	ObserverPtr<Element> owner;
 };
 
 template <>
