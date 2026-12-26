@@ -1,0 +1,196 @@
+name: 'RmlUi-SZ Gates'
+
+on:
+  push:
+    branches:
+      - 'main'
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: 'Source & CI Hygiene'
+    timeout-minutes: 15
+    runs-on: 'ubuntu-latest'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: 'Verify SHA-pinned GitHub Actions'
+        run: python3 Utilities/pin-github-actions.py --check
+      - name: 'Verify no tracked temporary files under .agents/temp/'
+        run: |
+          if git ls-files .agents/temp | grep -q .; then
+            echo "ERROR: Tracked files found under .agents/temp/"
+            exit 1
+          fi
+
+  unit-tests-matrix:
+    name: 'Unit Tests & Bench Gate (${{ matrix.target.name }})'
+    timeout-minutes: 45
+    runs-on: ${{ matrix.target.os }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - name: 'Linux GCC'
+            os: 'ubuntu-latest'
+            platform: 'linux'
+          - name: 'Windows MSVC x64'
+            os: 'windows-latest'
+            platform: 'windows'
+          - name: 'macOS AppleClang'
+            os: 'macos-latest'
+            platform: 'macos'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: 'Install Linux dependencies'
+        if: matrix.target.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            libfreetype6-dev \
+            libglfw3-dev \
+            libgl1-mesa-dev
+      - name: 'Set up MSVC x64 and FreeType (Windows)'
+        if: matrix.target.platform == 'windows'
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4
+        with:
+          arch: 'x64'
+      - name: 'Install Windows vcpkg FreeType and Ninja'
+        if: matrix.target.platform == 'windows'
+        shell: pwsh
+        run: |
+          C:\vcpkg\vcpkg install freetype[core]:x64-windows
+          choco install ninja --no-progress -y
+      - name: 'Install macOS dependencies'
+        if: matrix.target.platform == 'macos'
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet ninja freetype glfw
+      - name: 'Configure (CMake)'
+        run: |
+          if [ "${{ matrix.target.platform }}" = "windows" ]; then
+            cmake -S . -B Build -G Ninja \
+              -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DBUILD_TESTING=ON \
+              -DRMLUI_BACKEND=native \
+              -DRMLUI_WARNINGS_AS_ERRORS=ON \
+              -DCMAKE_TOOLCHAIN_FILE="C:/vcpkg/scripts/buildsystems/vcpkg.cmake"
+          elif [ "${{ matrix.target.platform }}" = "macos" ]; then
+            cmake -S . -B Build -G Ninja \
+              -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DBUILD_TESTING=ON \
+              -DRMLUI_BACKEND=GLFW_GL3 \
+              -DRMLUI_WARNINGS_AS_ERRORS=ON \
+              -DCMAKE_CXX_FLAGS="-DGL_SILENCE_DEPRECATION"
+          else
+            cmake -S . -B Build -G Ninja \
+              -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DBUILD_TESTING=ON \
+              -DRMLUI_BACKEND=GLFW_GL3 \
+              -DRMLUI_WARNINGS_AS_ERRORS=ON
+          fi
+      - name: 'Build unit tests and benchmark harness'
+        run: |
+          cmake --build Build --target rmlui_unit_tests rmlui_sz_bench --parallel
+      - name: 'Run RmlUi-SZ unit tests'
+        run: |
+          ctest --test-dir Build --output-on-failure -j 4
+      - name: 'Run RmlUi-SZ benchmark smoke gate'
+        run: |
+          exe=./Build/rmlui_sz_bench
+          if [ -f "${exe}.exe" ]; then exe="${exe}.exe"; fi
+          "${exe}" --quick --json > /dev/null
+
+  sanitizers-linux:
+    name: 'Sanitizers (Linux Clang ASan+UBSan+LSan)'
+    timeout-minutes: 45
+    runs-on: 'ubuntu-latest'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: 'Install Linux Clang and dependencies'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            ninja-build \
+            libfreetype6-dev \
+            libglfw3-dev \
+            libgl1-mesa-dev
+      - name: 'Configure (CMake + ASan + UBSan)'
+        env:
+          CC: 'clang'
+          CXX: 'clang++'
+        run: |
+          cmake -S . -B Build-san -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_TESTING=ON \
+            -DRMLUI_BACKEND=GLFW_GL3 \
+            -DRMLUI_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+      - name: 'Build unit tests and benchmark harness under sanitizers'
+        run: |
+          cmake --build Build-san --target rmlui_unit_tests rmlui_sz_bench --parallel
+      - name: 'Run unit tests under ASan+UBSan+LSan'
+        env:
+          ASAN_OPTIONS: 'detect_leaks=1:abort_on_error=1'
+          UBSAN_OPTIONS: 'print_stacktrace=1:halt_on_error=1'
+          LSAN_OPTIONS: 'suppressions=${{ github.workspace }}/Utilities/lsan.supp:print_suppressions=1'
+        run: |
+          ./Build-san/rmlui_unit_tests
+      - name: 'Run benchmark smoke gate under ASan+UBSan+LSan'
+        env:
+          ASAN_OPTIONS: 'detect_leaks=1:abort_on_error=1'
+          UBSAN_OPTIONS: 'print_stacktrace=1:halt_on_error=1'
+        run: |
+          ./Build-san/rmlui_sz_bench --quick --json > /dev/null
+
+  standalone-zero-deps:
+    name: 'Standalone Core (Zero External Deps)'
+    timeout-minutes: 30
+    runs-on: 'ubuntu-latest'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: 'Install Ninja'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
+      - name: 'Configure & build rmlui_core + rmlui_sz_bench without FreeType'
+        run: |
+          cmake -S . -B Build-core -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DRMLUI_FONT_ENGINE=none \
+            -DRMLUI_WARNINGS_AS_ERRORS=ON
+          cmake --build Build-core --target rmlui_core --parallel
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror \
+            -DRMLUI_STATIC_LIB \
+            -I Include \
+            Tests/bench/rmlui_sz_bench.cpp \
+            Build-core/librmlui.a \
+            -o Build-core/rmlui_sz_bench
+          ./Build-core/rmlui_sz_bench --quick --json > /dev/null

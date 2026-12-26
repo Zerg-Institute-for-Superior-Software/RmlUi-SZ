@@ -11,3 +11,10 @@ if(EMSCRIPTEN)
 endif()
 
 add_subdirectory("Source")
+
+add_executable(rmlui_sz_bench "${CMAKE_CURRENT_SOURCE_DIR}/bench/rmlui_sz_bench.cpp")
+set_common_target_options(rmlui_sz_bench)
+target_link_libraries(rmlui_sz_bench PRIVATE RmlUi::Core)
+if(MSVC)
+	target_compile_options(rmlui_sz_bench PRIVATE /utf-8)
+endif()
