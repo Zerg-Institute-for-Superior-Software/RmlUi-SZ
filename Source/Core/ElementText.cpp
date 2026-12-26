@@ -201,6 +201,17 @@ void ElementText::SetText(const String& _text)
 	}
 }
 
+void ElementText::SetText(String&& _text)
+{
+	if (text != _text)
+	{
+		text = std::move(_text);
+
+		if (dirty_layout_on_change)
+			DirtyLayout();
+	}
+}
+
 const String& ElementText::GetText() const
 {
 	return text;
@@ -360,39 +371,89 @@ bool ElementText::GenerateLine(String& line, int& line_length, float& line_width
 			{
 				if (word_break == WordBreak::BreakAll || (word_break == WordBreak::BreakWord && line.empty()))
 				{
-					// Try to break up the word
+					// Try to break up the word using heuristic exponential probing + UTF-8-safe binary search.
 					max_token_width = RoundDownToIntegerClamped(maximum_line_width - line_width);
-					const int token_max_size = int(next_token_begin - token_begin);
-					const char* partial_string_end = token_begin + token_max_size;
+					const char* const token_end = next_token_begin;
+					const bool trim_next_token = line.empty() && trim_whitespace_prefix;
 
-					// @performance: Can be made much faster. Use string width heuristics and logarithmic search.
-					while (true)
-					{
-						partial_string_end = StringUtilities::SeekBackwardUTF8(partial_string_end - 1, token_begin);
-
-						bool force_loop_break_at_end = false;
-						if (partial_string_end == token_begin)
-						{
-							// Not even the first character of the token fits. Let it overflow onto the next line if we can.
-							if (allow_empty || !line.empty())
-								return false;
-
-							// Continue by forcing the first character to be consumed, even though it will overflow.
-							partial_string_end = StringUtilities::SeekForwardUTF8(token_begin + 1, token_begin + token_max_size);
-							force_loop_break_at_end = true;
-						}
-
+					const char* last_measured_end = nullptr;
+					int last_measured_width = 0;
+					auto BuildAndMeasure = [&](const char* probe_string_end) {
 						token.clear();
 						next_token_begin = token_begin;
-						BuildToken(token, next_token_begin, partial_string_end, line.empty() && trim_whitespace_prefix, collapse_white_space,
-							break_at_endline, text_transform_property, decode_escape_characters);
-						token_width = font_engine_interface->GetStringWidth(font_face_handle, token, text_shaping_context, previous_codepoint);
+						BuildToken(token, next_token_begin, probe_string_end, trim_next_token, collapse_white_space, break_at_endline,
+							text_transform_property, decode_escape_characters);
+						last_measured_end = probe_string_end;
+						last_measured_width = font_engine_interface->GetStringWidth(font_face_handle, token, text_shaping_context, previous_codepoint);
+						return last_measured_width;
+					};
 
-						if (force_loop_break_at_end || token_width <= max_token_width)
-							break;
+					const char* fits_until = token_begin;
+					const char* overflow_from = token_end;
+					const ptrdiff_t length = token_end - token_begin;
+
+					if (max_token_width > 0 && length > 1)
+					{
+						// Heuristic initial stride: ratio max_token_width / token_width approximates the break point.
+						// Use 64-bit arithmetic to avoid overflow on long tokens and stay strictly below length.
+						int64_t stride = (int64_t(length) * int64_t(max_token_width)) / int64_t(Math::Max(1, token_width));
+						stride = Math::Clamp(stride, int64_t(1), int64_t(length - 1));
+
+						// Exponential probing for the first prefix that overflows.
+						while (stride < length)
+						{
+							const char* const probe_end = StringUtilities::SeekForwardUTF8(token_begin + stride, token_end);
+							if (probe_end == token_end)
+								break;
+							if (BuildAndMeasure(probe_end) > max_token_width)
+							{
+								overflow_from = probe_end;
+								break;
+							}
+							fits_until = probe_end;
+							const int64_t next_stride = stride * 2;
+							if (next_stride >= length)
+								break;
+							stride = next_stride;
+						}
+
+						// Bisect [fits_until, overflow_from), snapping to valid UTF-8 codepoint boundaries.
+						while (overflow_from - fits_until > 1)
+						{
+							const char* const mid = fits_until + (overflow_from - fits_until) / 2;
+							const char* probe_end = StringUtilities::SeekForwardUTF8(mid, overflow_from);
+							if (probe_end == overflow_from)
+							{
+								// Mid landed inside the final multi-byte UTF-8 sequence before overflow_from; snap backward
+								// so preceding characters in [fits_until, mid) are still tested.
+								probe_end = StringUtilities::SeekBackwardUTF8(mid, fits_until);
+								if (probe_end <= fits_until)
+									break;
+							}
+							if (BuildAndMeasure(probe_end) <= max_token_width)
+								fits_until = probe_end;
+							else
+								overflow_from = probe_end;
+						}
 					}
 
-					break_line = true;
+					if (fits_until == token_begin)
+					{
+						// Not even the first character of the token fits. Let it overflow onto the next line if we can.
+						if (allow_empty || !line.empty())
+							return false;
+
+						// Continue by forcing the first character to be consumed, even though it will overflow.
+						fits_until = StringUtilities::SeekForwardUTF8(token_begin + 1, token_end);
+					}
+
+					if (fits_until == last_measured_end)
+						token_width = last_measured_width;
+					else
+						token_width = BuildAndMeasure(fits_until);
+
+					if (next_token_begin != string_end)
+						break_line = true;
 				}
 				else if (allow_empty || !line.empty())
 				{

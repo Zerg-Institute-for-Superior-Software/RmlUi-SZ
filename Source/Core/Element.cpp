@@ -614,6 +614,11 @@ bool Element::SetProperty(PropertyId id, const Property& property)
 	return meta->style.SetProperty(id, property);
 }
 
+bool Element::SetProperty(PropertyId id, Property&& property)
+{
+	return meta->style.SetProperty(id, std::move(property));
+}
+
 void Element::RemoveProperty(const String& name)
 {
 	const PropertyId property_id = StyleSheetSpecification::GetPropertyId(name);
@@ -2961,7 +2966,7 @@ void Element::AdvanceAnimations()
 		{
 			Property property = animation.UpdateAndGetProperty(time, *this);
 			if (property.unit != Unit::UNKNOWN)
-				SetProperty(animation.GetPropertyId(), property);
+				SetProperty(animation.GetPropertyId(), std::move(property));
 		}
 
 		// Move all completed animations to the end of the list

@@ -551,3 +551,52 @@ TEST_CASE("FlexFormatting.absolute_child_of_auto_height_container")
 
 	TestsShell::ShutdownShell();
 }
+
+TEST_CASE("FlexFormatting.deeply_nested_measure_cache")
+{
+	// Deeply nested auto-sized flex containers used to trigger exponential re-measurement.
+	// With LayoutMeasureCache, 16 levels of nesting must lay out cleanly and accurately.
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	String body_rml;
+	constexpr int depth = 16;
+	for (int i = 0; i < depth; ++i)
+		body_rml += CreateString("<div class=\"%s\" id=\"lvl_%d\">", (i % 2 == 0) ? "row" : "col", i);
+	body_rml += "<div class=\"leaf\" id=\"leaf\"/>";
+	for (int i = 0; i < depth; ++i)
+		body_rml += "</div>";
+
+	const String document_rml = R"(
+<rml>
+<head>
+	<link type="text/rcss" href="/assets/rml.rcss"/>
+	<style>
+		body { width: 800px; height: 600px; }
+		.row { display: flex; flex-direction: row; padding: 1px; }
+		.col { display: flex; flex-direction: column; padding: 1px; }
+		.leaf { width: 40px; height: 20px; flex-shrink: 0; }
+	</style>
+</head>
+<body>)" + body_rml + R"(</body>
+</rml>
+)";
+
+	ElementDocument* document = context->LoadDocumentFromMemory(document_rml);
+	REQUIRE(document);
+	document->Show();
+	TestsShell::RenderLoop();
+
+	Element* leaf = document->GetElementById("leaf");
+	REQUIRE(leaf);
+	CHECK(leaf->GetBox().GetSize().x == doctest::Approx(40.f));
+	CHECK(leaf->GetBox().GetSize().y == doctest::Approx(20.f));
+
+	Element* outer = document->GetElementById("lvl_0");
+	REQUIRE(outer);
+	// Outer row container has auto width (fills body = 800px minus its own 2px padding) and auto height = leaf(20) + 15 inner 2px paddings.
+	CHECK(outer->GetBox().GetSize().y == doctest::Approx(20.f + float(depth - 1) * 2.f));
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}

@@ -3,6 +3,8 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementText.h>
+#include <RmlUi/Core/FontEngineInterface.h>
 #include <doctest.h>
 
 using namespace Rml;
@@ -269,6 +271,112 @@ TEST_CASE("Layout.ScrollableOverflow.ChildMarginTriggersScrollbar")
 		REQUIRE(e);
 		CHECK(e->GetScrollHeight() == doctest::Approx(95.f + 20.f)); // Child height (w/margin) + container padding
 		CHECK(e->GetClientWidth() == doctest::Approx(100.f - 15.f)); // Container width - Scrollbar width
+	}
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("Layout.WordBreak.AsciiAndMultibyteUtf8")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	const String long_ascii(400, 'm');
+	const String multibyte_token = String("a") + "\xF0\x9F\x98\x80" + "b" + "\xE2\x80\xA6" + "c" + "\xC3\xA9" + "d";
+
+	const String document_rml = R"(
+<rml>
+<head>
+	<link type="text/rcss" href="/assets/rml.rcss"/>
+	<style>
+		body {
+			width: 500px;
+			height: 500px;
+			font-family: LatoLatin;
+			font-size: 16px;
+		}
+		.narrow_word {
+			width: 80px;
+			word-break: break-word;
+		}
+		.narrow_all {
+			width: 80px;
+			word-break: break-all;
+		}
+		.tiny_utf8 {
+			width: 10px;
+			word-break: break-all;
+		}
+	</style>
+</head>
+<body>
+	<div id="ascii_word" class="narrow_word">)" + long_ascii + R"(</div>
+	<div id="ascii_all" class="narrow_all">prefix )" + long_ascii + R"(</div>
+	<div id="utf8_box" class="tiny_utf8">)" + multibyte_token + R"(</div>
+</body>
+</rml>
+)";
+
+	ElementDocument* document = context->LoadDocumentFromMemory(document_rml);
+	REQUIRE(document);
+	document->Show();
+	TestsShell::RenderLoop();
+
+	auto CollectLinesText = [](Element* container) -> Pair<String, size_t> {
+		REQUIRE(container);
+		ElementText* text_el = rmlui_dynamic_cast<ElementText*>(container->GetFirstChild());
+		REQUIRE(text_el);
+		String joined;
+		for (const ElementText::Line& line : text_el->GetLines())
+			joined += line.text;
+		return {joined, text_el->GetLines().size()};
+	};
+
+	{
+		const auto [joined, num_lines] = CollectLinesText(document->GetElementById("ascii_word"));
+		CHECK(joined == long_ascii);
+		CHECK(num_lines > 20);
+	}
+	{
+		const auto [joined, num_lines] = CollectLinesText(document->GetElementById("ascii_all"));
+		CHECK(joined == String("prefix ") + long_ascii);
+		CHECK(num_lines > 20);
+	}
+	{
+		// Explicitly test the 1-byte ASCII + 4-byte UTF-8 boundary where mid lands inside the 4-byte codepoint.
+		Element* utf8_box = document->GetElementById("utf8_box");
+		REQUIRE(utf8_box);
+		ElementText* text_el = rmlui_dynamic_cast<ElementText*>(utf8_box->GetFirstChild());
+		REQUIRE(text_el);
+		const FontFaceHandle font_handle = text_el->GetFontFaceHandle();
+		REQUIRE(font_handle != 0);
+		const String empty_lang;
+		const TextShapingContext shaping_ctx{empty_lang, Style::Direction::Auto, Style::FontKerning::Auto, 0.f};
+		const int width_a = GetFontEngineInterface()->GetStringWidth(font_handle, "a", shaping_ctx);
+		REQUIRE(width_a > 0);
+
+		const String boundary_token = String("a") + "\xF0\x9F\x98\x80";
+		text_el->SetText(boundary_token);
+		utf8_box->SetProperty("width", CreateString("%dpx", width_a));
+		TestsShell::RenderLoop();
+
+		const auto& lines = text_el->GetLines();
+		REQUIRE(lines.size() == 2);
+		CHECK(lines[0].text == "a");
+		CHECK(lines[1].text == "\xF0\x9F\x98\x80");
+	}
+	{
+		// Also verify multi-byte UTF-8 sequences (2-, 3-, and 4-byte codepoints) never split mid-codepoint or drop characters.
+		Element* utf8_box = document->GetElementById("utf8_box");
+		ElementText* text_el = rmlui_dynamic_cast<ElementText*>(utf8_box->GetFirstChild());
+		text_el->SetText(multibyte_token);
+		utf8_box->SetProperty("width", "16px");
+		TestsShell::RenderLoop();
+
+		const auto [joined, num_lines] = CollectLinesText(utf8_box);
+		CHECK(joined == multibyte_token);
+		CHECK(num_lines >= 2);
 	}
 
 	document->Close();

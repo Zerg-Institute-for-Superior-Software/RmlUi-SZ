@@ -408,9 +408,7 @@ bool Factory::InstanceElementText(Element* parent, const String& in_text)
 		}
 
 		// Unescape any escaped entities or unicode symbols
-		text = StringUtilities::DecodeRml(text);
-
-		text_element->SetText(text);
+		text_element->SetText(StringUtilities::DecodeRml(text));
 
 		// Add to active node.
 		parent->AppendChild(std::move(element));

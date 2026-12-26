@@ -11,6 +11,12 @@ void PropertyDictionary::SetProperty(PropertyId id, const Property& property)
 	properties[id] = property;
 }
 
+void PropertyDictionary::SetProperty(PropertyId id, Property&& property)
+{
+	RMLUI_ASSERT(id != PropertyId::Invalid);
+	properties[id] = std::move(property);
+}
+
 void PropertyDictionary::RemoveProperty(PropertyId id)
 {
 	RMLUI_ASSERT(id != PropertyId::Invalid);

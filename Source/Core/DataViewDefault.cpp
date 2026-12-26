@@ -365,10 +365,10 @@ bool DataViewText::Update(DataModel& model)
 			RMLUI_ASSERT(entry.data_expression);
 			Variant variant;
 			bool result = entry.data_expression->Run(expression_interface, variant);
-			const String value = variant.Get<String>();
+			String value = variant.Get<String>();
 			if (result && entry.value != value)
 			{
-				entry.value = value;
+				entry.value = std::move(value);
 				entries_modified = true;
 			}
 		}
@@ -380,11 +380,11 @@ bool DataViewText::Update(DataModel& model)
 		if (Element* element = GetElement())
 		{
 			String new_text = BuildText();
-			String text;
+			String translated_text;
 			if (SystemInterface* system_interface = GetSystemInterface())
-				system_interface->TranslateString(text, new_text);
+				system_interface->TranslateString(translated_text, new_text);
 
-			rmlui_static_cast<ElementText*>(element)->SetText(text);
+			rmlui_static_cast<ElementText*>(element)->SetText(std::move(translated_text));
 		}
 		else
 		{
@@ -429,13 +429,13 @@ String DataViewText::BuildText() const
 	size_t previous_index = 0;
 	for (const DataEntry& entry : data_entries)
 	{
-		result += text.substr(previous_index, entry.index - previous_index);
+		result.append(text, previous_index, entry.index - previous_index);
 		result += entry.value;
 		previous_index = entry.index;
 	}
 
 	if (previous_index < text.size())
-		result += text.substr(previous_index);
+		result.append(text, previous_index, String::npos);
 
 	return result;
 }
@@ -521,9 +521,14 @@ bool DataViewFor::Update(DataModel& model)
 	const int num_elements = (int)elements.size();
 	Element* element = GetElement();
 
-	for (int i = 0; i < Math::Max(size, num_elements); i++)
+	if (size > num_elements)
 	{
-		if (i >= num_elements)
+		elements.reserve(size);
+		Element* parent = element->GetParentNode();
+		const String* rml_contents = RMLContents();
+		const String& rml_str = rml_contents ? *rml_contents : String();
+
+		for (int i = num_elements; i < size; i++)
 		{
 			ElementPtr new_element_ptr = Factory::InstanceElement(nullptr, element->GetTagName(), element->GetTagName(), attributes);
 
@@ -537,24 +542,25 @@ bool DataViewFor::Update(DataModel& model)
 			model.InsertAlias(new_element_ptr.get(), iterator_name, std::move(iterator_address));
 			model.InsertAlias(new_element_ptr.get(), iterator_index_name, std::move(iterator_index_address));
 
-			Element* new_element = element->GetParentNode()->InsertBefore(std::move(new_element_ptr), element);
+			Element* new_element = parent->InsertBefore(std::move(new_element_ptr), element);
 			elements.push_back(new_element);
 
-			const String* rml_contents = RMLContents();
-			elements[i]->SetInnerRML(rml_contents ? *rml_contents : "");
+			elements[i]->SetInnerRML(rml_str);
 
 			RMLUI_ASSERT(i < (int)elements.size());
 		}
-		if (i >= size)
+	}
+	else if (num_elements > size)
+	{
+		// Remove excess elements in reverse order so each RemoveChild erases near the end of parent's child list (O(N) vs O(N^2)).
+		for (int i = num_elements - 1; i >= size; i--)
 		{
 			model.EraseAliases(elements[i]);
 			elements[i]->GetParentNode()->RemoveChild(elements[i]).reset();
 			elements[i] = nullptr;
 		}
-	}
-
-	if (num_elements > size)
 		elements.resize(size);
+	}
 
 	return result;
 }

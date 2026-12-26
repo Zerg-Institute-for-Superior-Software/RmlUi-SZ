@@ -88,12 +88,18 @@ public:
 private:
 	using DataViewList = Vector<DataViewPtr>;
 
-	DataViewList views;
+	struct ElementViewEntry {
+		DataViewPtr first;
+		UniquePtr<DataViewList> extra;
+	};
+	using ElementViewMap = UnorderedMap<Element*, ElementViewEntry>;
+
+	ElementViewMap element_view_map;
 
 	DataViewList views_to_add;
 	DataViewList views_to_remove;
 
-	using NameViewMap = UnorderedMultimap<String, DataView*>;
+	using NameViewMap = UnorderedMap<String, Vector<DataView*>>;
 	NameViewMap name_view_map;
 };
 

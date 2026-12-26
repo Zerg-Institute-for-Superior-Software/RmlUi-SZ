@@ -1089,3 +1089,75 @@ TEST_CASE("data_binding.event_callback_destroys_element_and_document")
 		document->Close();
 	TestsShell::ShutdownShell();
 }
+
+TEST_CASE("data_binding.data_for_large_rebuild_and_removal")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	Rml::DataModelConstructor constructor = context->CreateDataModel("list_perf_test");
+	REQUIRE(constructor);
+
+	Vector<int> items;
+	constructor.RegisterArray<Vector<int>>();
+	constructor.Bind("items", &items);
+	DataModelHandle handle = constructor.GetModelHandle();
+
+	static const String document_rml = R"(
+<rml>
+<head>
+	<title>DataFor Perf Test</title>
+	<style>body { font-family: LatoLatin; }</style>
+</head>
+<body data-model="list_perf_test">
+	<div id="list">
+		<div class="row" data-for="v, idx : items" data-attr-idx="idx">{{ v }}</div>
+	</div>
+</body>
+</rml>
+)";
+
+	ElementDocument* document = context->LoadDocumentFromMemory(document_rml);
+	REQUIRE(document);
+	document->Show();
+	context->Update();
+
+	Element* list = document->GetElementById("list");
+	REQUIRE(list);
+
+	// Grow to 250 items.
+	items.resize(250);
+	for (int i = 0; i < 250; ++i)
+		items[i] = i * 3;
+	handle.DirtyVariable("items");
+	context->Update();
+	// 250 generated items + 1 hidden template element with data-for.
+	CHECK(list->GetNumChildren() == 251);
+	CHECK(list->GetChild(0)->GetInnerRML() == "0");
+	CHECK(list->GetChild(249)->GetInnerRML() == "747");
+
+	// Shrink to 10 items.
+	items.resize(10);
+	handle.DirtyVariable("items");
+	context->Update();
+	CHECK(list->GetNumChildren() == 11);
+	CHECK(list->GetChild(9)->GetInnerRML() == "27");
+
+	// Shrink all the way to 0, then re-grow to 50.
+	items.clear();
+	handle.DirtyVariable("items");
+	context->Update();
+	CHECK(list->GetNumChildren() == 1);
+
+	items.resize(50);
+	for (int i = 0; i < 50; ++i)
+		items[i] = 1000 + i;
+	handle.DirtyVariable("items");
+	context->Update();
+	CHECK(list->GetNumChildren() == 51);
+	CHECK(list->GetChild(0)->GetInnerRML() == "1000");
+	CHECK(list->GetChild(49)->GetInnerRML() == "1049");
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}

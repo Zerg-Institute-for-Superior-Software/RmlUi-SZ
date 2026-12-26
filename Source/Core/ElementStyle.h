@@ -65,6 +65,7 @@ public:
 	/// @param[in] id The ID  of the new property.
 	/// @param[in] property The parsed property to set.
 	bool SetProperty(PropertyId id, const Property& property);
+	bool SetProperty(PropertyId id, Property&& property);
 	/// Sets a local custom property override on the element to a pre-parsed value.
 	/// @param[in] name The name of the new property.
 	/// @param[in] property The parsed property to set.

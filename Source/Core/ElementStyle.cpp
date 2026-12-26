@@ -625,12 +625,16 @@ const StringList& ElementStyle::GetClassNameList() const
 bool ElementStyle::SetProperty(PropertyId id, const Property& property)
 {
 	Property new_property = property;
+	return SetProperty(id, std::move(new_property));
+}
 
-	new_property.definition = StyleSheetSpecification::GetProperty(id);
-	if (!new_property.definition)
+bool ElementStyle::SetProperty(PropertyId id, Property&& property)
+{
+	property.definition = StyleSheetSpecification::GetProperty(id);
+	if (!property.definition)
 		return false;
 
-	inline_properties.SetProperty(id, new_property);
+	inline_properties.SetProperty(id, std::move(property));
 	DirtyProperty(id);
 
 	return true;

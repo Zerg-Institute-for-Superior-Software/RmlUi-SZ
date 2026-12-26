@@ -47,21 +47,36 @@ void DataViews::Add(DataViewPtr view)
 
 void DataViews::OnElementRemove(Element* element)
 {
-	for (auto it = views.begin(); it != views.end();)
+	auto it = element_view_map.find(element);
+	if (it != element_view_map.end())
 	{
-		auto& view = *it;
-		if (view && view->GetElement() == element)
+		if (it->second.first)
+			views_to_remove.push_back(std::move(it->second.first));
+		if (it->second.extra)
 		{
-			views_to_remove.push_back(std::move(view));
-			it = views.erase(it);
+			for (auto& extra_view : *it->second.extra)
+				views_to_remove.push_back(std::move(extra_view));
 		}
-		else
-			++it;
+		element_view_map.erase(it);
+	}
+
+	if (!views_to_add.empty())
+	{
+		for (auto it_add = views_to_add.begin(); it_add != views_to_add.end();)
+		{
+			if (!*it_add || !(*it_add)->IsValid() || (*it_add)->GetElement() == element)
+				it_add = views_to_add.erase(it_add);
+			else
+				++it_add;
+		}
 	}
 }
 
 bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 {
+	if (dirty_variables.empty() && views_to_add.empty() && views_to_remove.empty())
+		return false;
+
 	bool result = false;
 	size_t num_dirty_variables_prev = 0;
 
@@ -78,38 +93,62 @@ bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 		if (!views_to_add.empty())
 		{
 			RMLUI_ZoneScopedN("DataViews::Update  Add views");
-			views.reserve(views.size() + views_to_add.size());
+			dirty_views.reserve(views_to_add.size());
 			for (auto&& view : views_to_add)
 			{
-				dirty_views.push_back(view.get());
-				for (const String& variable_name : view->GetVariableNameList())
-					name_view_map.emplace(variable_name, view.get());
+				if (!view || !view->IsValid())
+					continue;
+				Element* element = view->GetElement();
+				if (!element)
+					continue;
 
-				views.push_back(std::move(view));
+				DataView* view_ptr = view.get();
+				dirty_views.push_back(view_ptr);
+				for (const String& variable_name : view_ptr->GetVariableNameList())
+				{
+					Vector<DataView*>& bucket = name_view_map[variable_name];
+					if (bucket.empty() || bucket.back() != view_ptr)
+						bucket.push_back(view_ptr);
+				}
+
+				ElementViewEntry& entry = element_view_map[element];
+				if (!entry.first)
+				{
+					entry.first = std::move(view);
+				}
+				else
+				{
+					if (!entry.extra)
+						entry.extra = MakeUnique<DataViewList>();
+					entry.extra->push_back(std::move(view));
+				}
 			}
 			views_to_add.clear();
 		}
 
 		for (const String& variable_name : dirty_variables)
 		{
-			auto pair = name_view_map.equal_range(variable_name);
-			for (auto it = pair.first; it != pair.second; ++it)
-				dirty_views.push_back(it->second);
+			auto it = name_view_map.find(variable_name);
+			if (it != name_view_map.end())
+				dirty_views.insert(dirty_views.end(), it->second.begin(), it->second.end());
 		}
 
+		if (dirty_views.size() > 1)
 		{
-			RMLUI_ZoneScopedN("DataViews::Update  Remove duplicates");
-			// Remove duplicate entries
-			std::sort(dirty_views.begin(), dirty_views.end());
-			auto it_remove = std::unique(dirty_views.begin(), dirty_views.end());
-			dirty_views.erase(it_remove, dirty_views.end());
-		}
+			{
+				RMLUI_ZoneScopedN("DataViews::Update  Remove duplicates");
+				// Remove duplicate entries
+				std::sort(dirty_views.begin(), dirty_views.end());
+				auto it_remove = std::unique(dirty_views.begin(), dirty_views.end());
+				dirty_views.erase(it_remove, dirty_views.end());
+			}
 
-		// Sort by the element's depth in the document tree so that any structural changes due to a changed variable are reflected in the element's
-		// children. Eg. the 'data-for' view will remove children if any of its data variable array size is reduced.
-		{
-			RMLUI_ZoneScopedN("DataViews::Update  Sort by element depth");
-			std::sort(dirty_views.begin(), dirty_views.end(), [](auto&& left, auto&& right) { return left->GetSortOrder() < right->GetSortOrder(); });
+			// Sort by the element's depth in the document tree so that any structural changes due to a changed variable are reflected in the
+			// element's children. Eg. the 'data-for' view will remove children if any of its data variable array size is reduced.
+			{
+				RMLUI_ZoneScopedN("DataViews::Update  Sort by element depth");
+				std::sort(dirty_views.begin(), dirty_views.end(), [](auto&& left, auto&& right) { return left->GetSortOrder() < right->GetSortOrder(); });
+			}
 		}
 
 		for (DataView* view : dirty_views)
@@ -126,19 +165,32 @@ bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 			}
 		}
 
-		// Destroy views marked for destruction
-		// @performance: Horrible...
+		// Destroy views marked for destruction using O(1) membership lookup + contiguous bucket sweep.
 		if (!views_to_remove.empty())
 		{
 			RMLUI_ZoneScopedN("DataViews::Update  Remove views");
+			UnorderedSet<const DataView*> removed_views;
+			removed_views.reserve(views_to_remove.size());
+			SmallUnorderedSet<String> affected_names;
+
 			for (const auto& view : views_to_remove)
 			{
-				for (auto it = name_view_map.begin(); it != name_view_map.end();)
+				if (!view)
+					continue;
+				removed_views.insert(view.get());
+				for (const String& name : view->GetVariableNameList())
+					affected_names.insert(name);
+			}
+
+			for (const String& name : affected_names)
+			{
+				auto it = name_view_map.find(name);
+				if (it != name_view_map.end())
 				{
-					if (it->second == view.get())
-						it = name_view_map.erase(it);
-					else
-						++it;
+					Vector<DataView*>& bucket = it->second;
+					bucket.erase(std::remove_if(bucket.begin(), bucket.end(),
+									 [&removed_views](const DataView* v) { return removed_views.count(v) != 0; }),
+						bucket.end());
 				}
 			}
 
