@@ -6,6 +6,11 @@ namespace Rml {
 namespace Lua {
 
 class LuaDocumentElementInstancer : public ::Rml::ElementInstancer {
+public:
+	int GetActiveDocumentCount() const { return active_document_count; }
+	void MarkForDeferredDelete() { delete_when_empty = true; }
+
+private:
 	/// Instances an element given the tag name and attributes.
 	/// @param[in] parent The element the new element is destined to be parented to.
 	/// @param[in] tag The tag of the element to instance.
@@ -14,6 +19,9 @@ class LuaDocumentElementInstancer : public ::Rml::ElementInstancer {
 	/// Releases an element instanced by this instancer.
 	/// @param[in] element The element to release.
 	void ReleaseElement(Element* element) override;
+
+	int active_document_count = 0;
+	bool delete_when_empty = false;
 };
 
 } // namespace Lua

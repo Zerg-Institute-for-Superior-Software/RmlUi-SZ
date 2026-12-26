@@ -99,6 +99,10 @@ public:
 		type_register->GetTransformFuncRegister()->Register(name, std::move(transform_func));
 	}
 
+	// Bind a transform function scoped to this data model only.
+	// Checked before context-wide transform functions when evaluating pipe '|' expressions on this model.
+	bool BindTransformFunc(const String& name, DataTransformFunc transform_func);
+
 	// Returns the type register.
 	// The type register contains VariableDefinitions of all the data types registered to this data model's owning context.
 	DataTypeRegister* GetDataTypeRegister() const { return type_register; }

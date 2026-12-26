@@ -73,8 +73,18 @@ int LuaTypeImpl::newindex(lua_State* L, const char* class_name)
 	//[1] = obj, [2] = key, [3] = value
 	// look for it in __setters
 	lua_getglobal(L, class_name);   //[4] = this table
+	if (!lua_istable(L, -1))
+	{
+		lua_pop(L, 1);
+		return 0;
+	}
 	lua_pushstring(L, "__setters"); //[5]
 	lua_rawget(L, -2);              //[-2 = 4] -> <ClassName>.__setters to [5]
+	if (!lua_istable(L, -1))
+	{
+		lua_pop(L, 2);
+		return 0;
+	}
 	lua_pushvalue(L, 2);            //[2 = key] -> [6] = copy of key
 	lua_rawget(L, -2);              //[-2 = __setters] -> __setters[key] to [6]
 	if (lua_type(L, -1) == LUA_TFUNCTION)

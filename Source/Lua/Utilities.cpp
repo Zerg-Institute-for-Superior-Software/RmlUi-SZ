@@ -74,11 +74,18 @@ void luaL_traceback(lua_State* L, lua_State* L1, const char* msg, int level)
 	bool first_part = true;
 	lua_Debug ar;
 	int top = lua_gettop(L);
+	if (!lua_checkstack(L, 6))
+	{
+		lua_pushstring(L, msg ? msg : "");
+		return;
+	}
 	if (msg)
 		lua_pushfstring(L, "%s\n", msg);
 	lua_pushliteral(L, "stack traceback:");
 	while (lua_getstack(L1, level++, &ar))
 	{
+		if (!lua_checkstack(L, 6))
+			break;
 		if (first_part && level > levels_first)
 		{
 			if (!lua_getstack(L1, level + levels_last, &ar))
@@ -132,12 +139,12 @@ void PushVariant(lua_State* L, const Variant* var)
 	case Variant::BOOL: lua_pushboolean(L, var->Get<bool>()); break;
 	case Variant::BYTE:
 	case Variant::CHAR:
-	case Variant::INT: lua_pushinteger(L, var->Get<int>()); break;
-	case Variant::INT64: lua_pushinteger(L, var->Get<int64_t>()); break;
-	case Variant::UINT: lua_pushinteger(L, var->Get<unsigned int>()); break;
-	case Variant::UINT64: lua_pushinteger(L, var->Get<uint64_t>()); break;
+	case Variant::INT: lua_pushinteger(L, static_cast<lua_Integer>(var->Get<int>())); break;
+	case Variant::INT64: lua_pushinteger(L, static_cast<lua_Integer>(var->Get<int64_t>())); break;
+	case Variant::UINT: lua_pushinteger(L, static_cast<lua_Integer>(var->Get<unsigned int>())); break;
+	case Variant::UINT64: lua_pushinteger(L, static_cast<lua_Integer>(var->Get<uint64_t>())); break;
 	case Variant::FLOAT:
-	case Variant::DOUBLE: lua_pushnumber(L, var->Get<double>()); break;
+	case Variant::DOUBLE: lua_pushnumber(L, static_cast<lua_Number>(var->Get<double>())); break;
 	case Variant::COLOURB: LuaType<Colourb>::emplace(L, var->Get<Colourb>()); break;
 	case Variant::COLOURF: LuaType<Colourf>::emplace(L, var->Get<Colourf>()); break;
 	case Variant::STRING:
@@ -163,8 +170,23 @@ void GetVariant(lua_State* L, int index, Variant* variant)
 	switch (lua_type(L, index))
 	{
 	case LUA_TBOOLEAN: *variant = (bool)lua_toboolean(L, index); break;
-	case LUA_TNUMBER: *variant = lua_tonumber(L, index); break;
-	case LUA_TSTRING: *variant = Rml::String(lua_tostring(L, index)); break;
+	case LUA_TNUMBER:
+#if LUA_VERSION_NUM >= 503
+		if (lua_isinteger(L, index))
+			*variant = static_cast<int64_t>(lua_tointeger(L, index));
+		else
+			*variant = static_cast<double>(lua_tonumber(L, index));
+#else
+		*variant = static_cast<double>(lua_tonumber(L, index));
+#endif
+		break;
+	case LUA_TSTRING:
+	{
+		size_t len = 0;
+		const char* str = lua_tolstring(L, index, &len);
+		*variant = str ? Rml::String(str, len) : Rml::String();
+	}
+	break;
 	case LUA_TLIGHTUSERDATA: *variant = lua_touserdata(L, index); break;
 	case LUA_TNIL:
 	default: // todo: support other types

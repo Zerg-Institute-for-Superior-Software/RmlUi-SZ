@@ -69,7 +69,7 @@ static int LuaIpairs(lua_State* L)
 static void WrapPairsFunction(lua_State* L, const char* name, lua_CFunction wrapper)
 {
 	lua_getfield(L, -1, name);
-	if (!lua_isfunction(L, -1))
+	if (!lua_isfunction(L, -1) || lua_tocfunction(L, -1) == wrapper)
 	{
 		lua_pop(L, 1);
 		return;

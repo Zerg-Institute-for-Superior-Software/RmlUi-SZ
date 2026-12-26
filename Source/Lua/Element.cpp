@@ -252,6 +252,11 @@ int ElementRemoveAttribute(lua_State* L, Element* obj)
 int ElementRemoveChild(lua_State* L, Element* obj)
 {
 	Element* element = LuaType<Element>::check(L, 1);
+	if (!element)
+	{
+		lua_pushnil(L);
+		return 1;
+	}
 	ElementPtr removed = obj->RemoveChild(element);
 	LuaType<Element>::push(L, std::move(removed));
 	return 1;

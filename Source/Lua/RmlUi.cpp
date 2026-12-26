@@ -1,6 +1,7 @@
 #include "RmlUi.h"
 #include "ElementInstancer.h"
 #include "LuaElementInstancer.h"
+#include "LuaPlugin.h"
 #include "RmlUiContextsProxy.h"
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Event.h>
@@ -28,8 +29,27 @@ void LuaRmlUiPushrmluiGlobal(lua_State* L)
 	lua_global_rmlui.key_identifier_ref = luaL_ref(L, -2);
 	LuaRmlUiEnumkey_modifier(L);
 	lua_global_rmlui.key_modifier_ref = luaL_ref(L, -2);
+	lua_pop(L, 1); // pop metatable
 	LuaType<LuaRmlUi>::push(L, &lua_global_rmlui);
 	lua_setglobal(L, "rmlui");
+}
+
+void LuaRmlUiResetGlobalRefs(lua_State* L)
+{
+	if (L && (lua_global_rmlui.key_identifier_ref != LUA_NOREF || lua_global_rmlui.key_modifier_ref != LUA_NOREF))
+	{
+		luaL_getmetatable(L, GetTClassName<LuaRmlUi>());
+		if (lua_istable(L, -1))
+		{
+			if (lua_global_rmlui.key_identifier_ref != LUA_NOREF)
+				luaL_unref(L, -1, lua_global_rmlui.key_identifier_ref);
+			if (lua_global_rmlui.key_modifier_ref != LUA_NOREF)
+				luaL_unref(L, -1, lua_global_rmlui.key_modifier_ref);
+		}
+		lua_pop(L, 1);
+	}
+	lua_global_rmlui.key_identifier_ref = LUA_NOREF;
+	lua_global_rmlui.key_modifier_ref = LUA_NOREF;
 }
 
 template <>
@@ -73,7 +93,7 @@ int LuaRmlUiRegisterTag(lua_State* L, LuaRmlUi* /*obj*/)
 	const char* tag = luaL_checkstring(L, 1);
 	auto lei = LuaType<LuaElementInstancer>::check(L, 2);
 	RMLUI_CHECK_OBJ(lei);
-	Factory::RegisterElementInstancer(tag, lei);
+	LuaPlugin::RegisterTagInstancer(tag, lei);
 	return 0;
 }
 

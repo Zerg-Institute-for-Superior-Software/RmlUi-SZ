@@ -1,10 +1,13 @@
 #include "LuaDataModel.h"
+#include "LuaPlugin.h"
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/DataVariable.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Log.h>
 #include <RmlUi/Lua/Event.h>
 #include <RmlUi/Lua/Utilities.h>
+#include <new>
 
 #define RMLDATAMODEL "RMLDATAMODEL"
 #define RMLTABLEPROXY "RMLTABLEPROXY"
@@ -24,7 +27,7 @@ static void lua_reverse(lua_State* L, int a, int b)
 		lua_replace(L, b);
 	}
 }
-void lua_rotate(lua_State* L, int idx, int n)
+static void lua_rotate(lua_State* L, int idx, int n)
 {
 	int n_elems = 0;
 	idx = lua_absindex(L, idx);
@@ -43,11 +46,11 @@ void lua_rotate(lua_State* L, int idx, int n)
 	}
 }
 #endif
-using call_t = Rml::Function<void(void)>;
-inline int errhandler(lua_State* L)
+
+static int DefaultErrorHandler(lua_State* L)
 {
 	const char* msg = lua_tostring(L, 1);
-	if (msg == NULL)
+	if (msg == nullptr)
 	{
 		if (luaL_callmeta(L, 1, "__tostring") && lua_type(L, -1) == LUA_TSTRING)
 			return 1;
@@ -57,139 +60,352 @@ inline int errhandler(lua_State* L)
 	luaL_traceback(L, L, msg, 1);
 	return 1;
 }
-inline void errfunc(const char* msg)
+
+static lua_CFunction GetActiveErrorHandler()
 {
-	Log::Message(Log::LT_WARNING, "%s", msg);
+	const Options& options = LuaPlugin::GetOptions();
+	return options.error_handler ? options.error_handler : DefaultErrorHandler;
 }
-inline int function_call(lua_State* L)
+
+static void LogLuaError(lua_State* L, bool custom_handler)
+{
+	if (const char* msg = lua_tostring(L, -1))
+		Log::Message(Log::LT_WARNING, "%s", msg);
+	else if (!custom_handler)
+		Log::Message(Log::LT_WARNING, "(non-string Lua error object)");
+}
+
+using call_t = Rml::Function<void(void)>;
+
+static int function_call(lua_State* L)
 {
 	call_t& f = *(call_t*)lua_touserdata(L, 1);
 	f();
 	return 0;
 }
-inline bool invoke(lua_State* L, call_t f, int argn = 0)
+
+static bool invoke(lua_State* L, call_t f, int argn = 0)
 {
-	if (!lua_checkstack(L, 3))
+	if (!lua_checkstack(L, 4))
 	{
-		errfunc("stack overflow");
+		Log::Message(Log::LT_WARNING, "Lua stack overflow in data model callback.");
 		lua_pop(L, argn);
 		return false;
 	}
-	lua_pushcfunction(L, errhandler);
+	const bool custom_handler = (LuaPlugin::GetOptions().error_handler != nullptr);
+	lua_pushcfunction(L, GetActiveErrorHandler());
 	lua_pushcfunction(L, function_call);
 	lua_pushlightuserdata(L, &f);
 	lua_rotate(L, -argn - 3, 3);
 	if (lua_pcall(L, 1 + argn, 0, lua_gettop(L) - argn - 2) != LUA_OK)
 	{
-		errfunc(lua_tostring(L, -1));
+		LogLuaError(L, custom_handler);
 		lua_pop(L, 2);
 		return false;
 	}
 	lua_pop(L, 1);
 	return true;
 }
+
+static bool invoke_transform(lua_State* L, int func_idx, const VariantList& arguments, Variant& out_result)
+{
+	const int nargs = static_cast<int>(arguments.size());
+	if (!lua_checkstack(L, nargs + 4))
+	{
+		Log::Message(Log::LT_WARNING, "Lua stack overflow in data model transform.");
+		return false;
+	}
+
+	const int top = lua_gettop(L);
+	const bool custom_handler = (LuaPlugin::GetOptions().error_handler != nullptr);
+	lua_pushcfunction(L, GetActiveErrorHandler());
+	const int err_idx = lua_gettop(L);
+	lua_pushvalue(L, func_idx);
+	for (const Variant& arg : arguments)
+		PushVariant(L, &arg);
+
+	if (lua_pcall(L, nargs, 1, err_idx) != LUA_OK)
+	{
+		LogLuaError(L, custom_handler);
+		lua_settop(L, top);
+		return false;
+	}
+
+	GetVariant(L, -1, &out_result);
+	lua_settop(L, top);
+	return true;
+}
+
 } // namespace luabind
+
+namespace {
+
+static constexpr const char* DATAMODELS_REGISTRY_KEY = "_RMLUI_DATAMODELS";
+
+class LuaLiteralIntDef final : public VariableDefinition {
+public:
+	LuaLiteralIntDef() : VariableDefinition(DataVariableType::Scalar) {}
+	bool Get(void* ptr, Variant& variant) override
+	{
+		variant = static_cast<int>(reinterpret_cast<intptr_t>(ptr));
+		return true;
+	}
+};
+
+static LuaLiteralIntDef g_lua_literal_int_def;
 
 class LuaObjectDef;
 
-struct LuaDataModel {
+struct LuaDataModelState {
 	DataModelConstructor constructor;
 	DataModelHandle handle;
-	lua_State* L;
-	LuaObjectDef* objectDef;
+	Context* context = nullptr;
+	String name;
+	lua_State* L = nullptr;
+	UniquePtr<LuaObjectDef> object_def;
 	int model_ref = LUA_NOREF;
 	int valuestore_ref = LUA_NOREF;
 	int tablestore_ref = LUA_NOREF;
 	int keystore_ref = LUA_NOREF;
+	int slotparent_ref = LUA_NOREF;
+	int slotkey_ref = LUA_NOREF;
+	bool closed = false;
+
+	void Close(lua_State* state_L, bool remove_from_context);
+};
+
+struct LuaDataModelUserdata {
+	SharedPtr<LuaDataModelState> state;
 };
 
 struct TableProxy {
-	LuaDataModel* model;
+	SharedPtr<LuaDataModelState> state;
 	int table_ref = LUA_NOREF;
-	int key_ref = LUA_NOREF;
+	int root_key_ref = LUA_NOREF;
 };
 
-static struct TableProxy* NewTableProxy(struct LuaDataModel* model, int key_ref);
-static struct TableProxy* ToTableProxy(lua_State* L, int index)
-{
-	return (struct TableProxy*)luaL_testudata(L, index, RMLTABLEPROXY);
-}
-
-class LuaObjectDef : public VariableDefinition {
+class LuaObjectDef final : public VariableDefinition {
 public:
-	LuaObjectDef(struct LuaDataModel* model);
+	explicit LuaObjectDef(LuaDataModelState* state) : VariableDefinition(DataVariableType::Scalar), state(state) {}
 	bool Get(void* ptr, Variant& variant) override;
 	bool Set(void* ptr, const Variant& variant) override;
 	int Size(void* ptr) override;
 	DataVariable Child(void* ptr, const DataAddressEntry& address) override;
 
-protected:
-	struct LuaDataModel* model;
+private:
+	LuaDataModelState* state;
 };
 
-void PushValue(struct LuaDataModel* model, int ref)
+static TableProxy* ToTableProxy(lua_State* L, int index)
 {
-	lua_State* L = model->L;
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->valuestore_ref);
+	return static_cast<TableProxy*>(luaL_testudata(L, index, RMLTABLEPROXY));
+}
+
+static LuaDataModelUserdata* ToDataModelUserdata(lua_State* L, int index)
+{
+	return static_cast<LuaDataModelUserdata*>(luaL_testudata(L, index, RMLDATAMODEL));
+}
+
+static void PushValue(const LuaDataModelState* state, int ref)
+{
+	lua_State* L = state->L;
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->valuestore_ref);
 	lua_rawgeti(L, -1, ref);
 	lua_replace(L, -2);
 }
 
-void SetValue(struct LuaDataModel* model, int ref)
+static void SetValue(const LuaDataModelState* state, int ref)
 {
-	// -1 = value
-	lua_State* L = model->L;
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->valuestore_ref);
+	// Expects value at top of stack; pops value.
+	lua_State* L = state->L;
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->valuestore_ref);
 	lua_pushvalue(L, -2);
 	lua_rawseti(L, -2, ref);
 	lua_pop(L, 2);
 }
 
-int ChildRef(struct LuaDataModel* model, int ref)
+static void DirtyRootKey(LuaDataModelState* state, int root_key_ref)
 {
-	// -1 = key
-	lua_State* L = model->L;
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->tablestore_ref);
-	// -1 = tablestore, -2 = key
-	lua_rawgeti(L, -1, ref);
-	// -1 = tablestore entry / nil, -2 = tablestore, -3 = key
-	lua_replace(L, -2);
-	// -1 = tablestore entry / nil, -2 = key
+	if (!state || state->closed || !state->L || root_key_ref == LUA_NOREF || state->keystore_ref == LUA_NOREF)
+		return;
+	lua_State* L = state->L;
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->keystore_ref);
+	lua_rawgeti(L, -1, root_key_ref);
+	if (const char* root_key = lua_tostring(L, -1))
+		state->handle.DirtyVariable(root_key);
+	lua_pop(L, 2);
+}
 
+static int LookupChildRef(const LuaDataModelState* state, int container_ref, int key_idx)
+{
+	lua_State* L = state->L;
+	key_idx = lua_absindex(L, key_idx);
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->tablestore_ref);
+	lua_rawgeti(L, -1, container_ref);
+	lua_replace(L, -2);
 	if (lua_type(L, -1) != LUA_TTABLE)
 	{
 		lua_pop(L, 1);
-		// -1 = key;
 		return LUA_REFNIL;
 	}
-
-	lua_pushvalue(L, -2);
-	// -1 = key, -2 = tablestore entry, -3 = key
+	lua_pushvalue(L, key_idx);
 	lua_rawget(L, -2);
-	// -1 = child ref / nil, -2 = tablestore entry, -3 = key
-
-	if (lua_isnil(L, -1))
-	{
-		lua_pop(L, 2);
-		// -1 = key;
-		return LUA_REFNIL;
-	}
-
-	int child_ref = (int)lua_tonumber(L, -1);
+	int child_ref = LUA_REFNIL;
+	if (!lua_isnil(L, -1))
+		child_ref = static_cast<int>(lua_tointeger(L, -1));
 	lua_pop(L, 2);
-	// -1 = key;
 	return child_ref;
 }
 
-LuaObjectDef::LuaObjectDef(struct LuaDataModel* model) : VariableDefinition(DataVariableType::Scalar), model(model) {}
+static void EnsureTablestoreEntry(lua_State* L, const LuaDataModelState* state, int container_ref)
+{
+	// Leaves tablestore[container_ref] table on top of stack.
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->tablestore_ref);
+	lua_rawgeti(L, -1, container_ref);
+	if (lua_type(L, -1) != LUA_TTABLE)
+	{
+		lua_pop(L, 1);
+		lua_newtable(L);
+		lua_pushvalue(L, -1);
+		lua_rawseti(L, -3, container_ref);
+	}
+	lua_replace(L, -2);
+}
+
+static void RecordSlotParentKey(lua_State* L, const LuaDataModelState* state, int child_ref, int parent_table_ref, int key_idx)
+{
+	key_idx = lua_absindex(L, key_idx);
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->slotparent_ref);
+	lua_pushinteger(L, parent_table_ref);
+	lua_rawseti(L, -2, child_ref);
+	lua_pop(L, 1);
+
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->slotkey_ref);
+	lua_pushvalue(L, key_idx);
+	lua_rawseti(L, -2, child_ref);
+	lua_pop(L, 1);
+}
+
+static void ClearSlotParentKey(lua_State* L, const LuaDataModelState* state, int child_ref)
+{
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->slotparent_ref);
+	lua_pushnil(L);
+	lua_rawseti(L, -2, child_ref);
+	lua_pop(L, 1);
+
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->slotkey_ref);
+	lua_pushnil(L);
+	lua_rawseti(L, -2, child_ref);
+	lua_pop(L, 1);
+}
+
+static TableProxy* NewTableProxy(const SharedPtr<LuaDataModelState>& state, int root_key_ref);
+
+// Single-source-of-truth lookup/materialization of a child ref for raw_table[key].
+// Shared by TableProxyGet, TableProxyNext/Ipairs, and LuaObjectDef::Child.
+static int GetOrCreateChildRef(const SharedPtr<LuaDataModelState>& state, int parent_table_ref, int root_key_ref, int key_idx)
+{
+	lua_State* L = state->L;
+	key_idx = lua_absindex(L, key_idx);
+
+	int child_ref = LookupChildRef(state.get(), parent_table_ref, key_idx);
+	if (child_ref != LUA_REFNIL)
+		return child_ref;
+
+	PushValue(state.get(), parent_table_ref);
+	if (lua_type(L, -1) != LUA_TTABLE)
+	{
+		lua_pop(L, 1);
+		return LUA_REFNIL;
+	}
+
+	lua_pushvalue(L, key_idx);
+	lua_gettable(L, -2);
+	lua_replace(L, -2); // replace raw_table with raw value
+
+	if (lua_isnil(L, -1))
+	{
+		lua_pop(L, 1);
+		return LUA_REFNIL;
+	}
+
+	if (lua_type(L, -1) == LUA_TTABLE)
+		NewTableProxy(state, root_key_ref);
+
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->valuestore_ref);
+	lua_pushvalue(L, -2);
+	child_ref = luaL_ref(L, -2);
+	lua_pop(L, 2); // pop valuestore and value/proxy
+
+	EnsureTablestoreEntry(L, state.get(), parent_table_ref);
+	lua_pushvalue(L, key_idx);
+	lua_pushinteger(L, child_ref);
+	lua_rawset(L, -3);
+	lua_pop(L, 1);
+
+	RecordSlotParentKey(L, state.get(), child_ref, parent_table_ref, key_idx);
+	return child_ref;
+}
+
+static void PushTrackedChildValue(lua_State* L, const SharedPtr<LuaDataModelState>& state, int parent_table_ref, int root_key_ref, int key_idx)
+{
+	const int child_ref = GetOrCreateChildRef(state, parent_table_ref, root_key_ref, key_idx);
+	if (child_ref == LUA_REFNIL)
+	{
+		lua_pushnil(L);
+		return;
+	}
+	PushValue(state.get(), child_ref);
+}
+
+void LuaDataModelState::Close(lua_State* state_L, bool remove_from_context)
+{
+	if (closed)
+		return;
+	closed = true;
+
+	lua_State* active_L = state_L ? state_L : L;
+	if (active_L)
+	{
+		if (valuestore_ref != LUA_NOREF)
+			luaL_unref(active_L, LUA_REGISTRYINDEX, valuestore_ref);
+		if (tablestore_ref != LUA_NOREF)
+			luaL_unref(active_L, LUA_REGISTRYINDEX, tablestore_ref);
+		if (keystore_ref != LUA_NOREF)
+			luaL_unref(active_L, LUA_REGISTRYINDEX, keystore_ref);
+		if (slotparent_ref != LUA_NOREF)
+			luaL_unref(active_L, LUA_REGISTRYINDEX, slotparent_ref);
+		if (slotkey_ref != LUA_NOREF)
+			luaL_unref(active_L, LUA_REGISTRYINDEX, slotkey_ref);
+	}
+
+	valuestore_ref = LUA_NOREF;
+	tablestore_ref = LUA_NOREF;
+	keystore_ref = LUA_NOREF;
+	slotparent_ref = LUA_NOREF;
+	slotkey_ref = LUA_NOREF;
+	model_ref = LUA_NOREF;
+	L = nullptr;
+
+	Context* owning_context = context;
+	String model_name = name;
+	context = nullptr;
+
+	if (remove_from_context && owning_context && !model_name.empty())
+		owning_context->RemoveDataModel(model_name);
+
+	object_def.reset();
+}
+
+// -- LuaObjectDef implementation --
 
 bool LuaObjectDef::Get(void* ptr, Variant& variant)
 {
-	lua_State* L = model->L;
-	if (!L)
+	if (!state || state->closed || !state->L)
 		return false;
-	int ref = (int)(intptr_t)ptr;
-	PushValue(model, ref);
+	lua_State* L = state->L;
+	const int ref = static_cast<int>(reinterpret_cast<intptr_t>(ptr));
+	PushValue(state, ref);
 	GetVariant(L, -1, &variant);
 	lua_pop(L, 1);
 	return true;
@@ -197,328 +413,405 @@ bool LuaObjectDef::Get(void* ptr, Variant& variant)
 
 bool LuaObjectDef::Set(void* ptr, const Variant& variant)
 {
-	int ref = (int)(intptr_t)ptr;
-	lua_State* L = model->L;
-	if (!L || ref == LUA_REFNIL)
+	if (!state || state->closed || !state->L)
 		return false;
+	const int ref = static_cast<int>(reinterpret_cast<intptr_t>(ptr));
+	if (ref == LUA_REFNIL)
+		return false;
+	lua_State* L = state->L;
+
 	PushVariant(L, &variant);
-	SetValue(model, ref);
+	// Also synchronize back into the parent raw Lua table when this variable is a table field/element.
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->slotparent_ref);
+	lua_rawgeti(L, -1, ref);
+	if (lua_type(L, -1) == LUA_TNUMBER)
+	{
+		const int parent_table_ref = static_cast<int>(lua_tointeger(L, -1));
+		lua_pop(L, 2); // pop parent_table_ref and slotparent
+
+		PushValue(state, parent_table_ref);
+		if (lua_type(L, -1) == LUA_TTABLE)
+		{
+			lua_rawgeti(L, LUA_REGISTRYINDEX, state->slotkey_ref);
+			lua_rawgeti(L, -1, ref);
+			lua_replace(L, -2); // key
+			if (!lua_isnil(L, -1))
+			{
+				lua_pushvalue(L, -3); // variant value
+				lua_rawset(L, -3);    // parent_raw_table[key] = value
+			}
+			else
+			{
+				lua_pop(L, 1);
+			}
+		}
+		lua_pop(L, 1); // pop parent_raw_table
+	}
+	else
+	{
+		lua_pop(L, 2);
+	}
+
+	SetValue(state, ref);
 	return true;
 }
 
 int LuaObjectDef::Size(void* ptr)
 {
-	lua_State* L = model->L;
-	if (!L)
+	if (!state || state->closed || !state->L)
 		return 0;
-	int ref = (int)(intptr_t)ptr;
-	PushValue(model, ref);
-
-	struct TableProxy* proxy = ToTableProxy(L, -1);
+	lua_State* L = state->L;
+	const int ref = static_cast<int>(reinterpret_cast<intptr_t>(ptr));
+	PushValue(state, ref);
+	TableProxy* proxy = ToTableProxy(L, -1);
 	lua_pop(L, 1);
 
-	if (proxy == nullptr || proxy->model != model)
-		return 1;
+	if (!proxy || proxy->state.get() != state || proxy->table_ref == LUA_REFNIL)
+		return 0;
 
-	PushValue(model, proxy->table_ref);
-	int size = (int)luaL_len(L, -1);
+	PushValue(state, proxy->table_ref);
+	int size = 0;
+	if (lua_type(L, -1) == LUA_TTABLE)
+		size = static_cast<int>(luaL_len(L, -1));
 	lua_pop(L, 1);
 	return size;
 }
 
 DataVariable LuaObjectDef::Child(void* ptr, const DataAddressEntry& address)
 {
-	lua_State* L = model->L;
-	if (!L)
+	if (!state || state->closed || !state->L)
 		return DataVariable{};
-	int ref = (int)(intptr_t)ptr;
+	lua_State* L = state->L;
+	const int ref = static_cast<int>(reinterpret_cast<intptr_t>(ptr));
 
-	PushValue(model, ref);
-	// -1 = this table
-
-	struct TableProxy* proxy = ToTableProxy(L, -1);
-
-	if (proxy == nullptr || proxy->model != model)
+	PushValue(state, ref);
+	TableProxy* proxy = ToTableProxy(L, -1);
+	if (!proxy || proxy->state.get() != state || proxy->table_ref == LUA_REFNIL)
 	{
 		lua_pop(L, 1);
 		return DataVariable{};
 	}
+
+	SharedPtr<LuaDataModelState> state_ref = proxy->state;
+	const int table_ref = proxy->table_ref;
+	const int root_key_ref = proxy->root_key_ref;
+	lua_pop(L, 1);
 
 	if (address.index == -1)
 		lua_pushlstring(L, address.name.data(), address.name.size());
 	else
-		lua_pushinteger(L, (lua_Integer)address.index + 1);
-	// -1 = key, -2 = this table
+		lua_pushinteger(L, static_cast<lua_Integer>(address.index) + 1);
 
-	int child_ref = ChildRef(model, proxy->table_ref);
+	const int child_ref = GetOrCreateChildRef(state_ref, table_ref, root_key_ref, -1);
+	lua_pop(L, 1);
 
 	if (child_ref != LUA_REFNIL)
+		return DataVariable(state->object_def.get(), reinterpret_cast<void*>(static_cast<intptr_t>(child_ref)));
+
+	// Support `.size` on Lua tables/arrays when no explicit "size" key is defined on the table.
+	if (address.index == -1 && address.name == "size")
 	{
-		lua_pop(L, 2);
-		return DataVariable(model->objectDef, (void*)(intptr_t)child_ref);
-	}
-
-	lua_pushvalue(L, -1);
-	// -1 = key, -2 = key, -3 = this table
-	lua_gettable(L, -3);
-	// -1 = value, -2 = key, -3 = this table
-	lua_remove(L, -3);
-	// -1 = value, -2 = key
-
-	if (lua_type(L, -1) == LUA_TTABLE)
-		NewTableProxy(model, proxy->key_ref);
-	else if (lua_isnil(L, -1))
-	{
-		lua_pop(L, 2);
-		return DataVariable{};
-	}
-
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->valuestore_ref);
-	// -1 = valuestore, -2 = value, -3 = key
-	lua_pushvalue(L, -2);
-	// -1 = value, -2 = valuestore, -3 = value, -4 = key
-	child_ref = luaL_ref(L, -2);
-	// -1 = valuestore, -2 = value, -3 = key
-	lua_pop(L, 2);
-	// -1 = key
-
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->tablestore_ref);
-	// -1 = tablestore, -2 = key
-	lua_rawgeti(L, -1, proxy->table_ref);
-	// -1 = tablestore entry / nil, -2 = tablestore, -3 = key
-
-	if (lua_type(L, -1) != LUA_TTABLE)
-	{
+		PushValue(state, table_ref);
+		int len = 0;
+		if (lua_type(L, -1) == LUA_TTABLE)
+			len = static_cast<int>(luaL_len(L, -1));
 		lua_pop(L, 1);
-		// -1 = tablestore, -2 = key
-		lua_newtable(L);
-		// -1 = tablestore entry, -2 = tablestore, -3 = key
-		lua_pushvalue(L, -1);
-		// -1 = tablestore entry, -2 = tablestore entry, -3 = tablestore, -4 = key
-		lua_rawseti(L, -3, proxy->table_ref);
-		// -1 = tablestore entry, -2 = tablestore, -3 = key
+		return DataVariable(&g_lua_literal_int_def, reinterpret_cast<void*>(static_cast<intptr_t>(len)));
 	}
 
-	lua_replace(L, -2);
-	// -1 = tablestore entry, -2 = key
-
-	lua_pushvalue(L, -2);
-	// -1 = key, -2 = tablestore entry, -3 = key
-	lua_pushnumber(L, child_ref);
-	// -1 = child ref, -2 = key, -3 = tablestore entry, -4 = key
-	lua_rawset(L, -3);
-	// -1 = tablestore entry, -2 = key
-	lua_pop(L, 2);
-
-	return DataVariable(model->objectDef, (void*)(intptr_t)child_ref);
+	return DataVariable{};
 }
+
+// -- TableProxy metamethods --
 
 static int TableProxyGet(lua_State* L)
 {
-	// 1 = table proxy, 2 = key
-	struct TableProxy* proxy = (struct TableProxy*)lua_touserdata(L, 1);
-
-	lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->model->tablestore_ref);
-	// -1 = tablestore
-	lua_rawgeti(L, -1, proxy->table_ref);
-	// -1 = tablestore entry, -2 = tablestore
-	lua_replace(L, -2);
-	// -1 = tablestore entry
-	lua_pushvalue(L, 2);
-	// -1 = key, -2 = tablestore entry
-	lua_rawget(L, -2);
-	// -1 = child ref / nil, -2 = tablestore entry
-
-	int child_ref = LUA_REFNIL;
-
-	if (lua_isnil(L, -1))
+	TableProxy* proxy = ToTableProxy(L, 1);
+	if (!proxy || !proxy->state || proxy->state->closed)
 	{
-		lua_pop(L, 1);
-		// -1 = tablestore entry
-		lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->model->valuestore_ref);
-		// -1 = valuestore, -2 = tablestore entry
-		lua_rawgeti(L, -1, proxy->table_ref);
-		// -1 = table, -2 = valuestore, -3 = tablestore entry
-		lua_replace(L, -2);
-		// -1 = table, -2 = tablestore entry
-		lua_pushvalue(L, 2);
-		// -1 = key, -2 = table, -3 = tablestore entry
-		lua_gettable(L, -2);
-		// -1 = value, -2 = table, -3 = tablestore entry
-		lua_replace(L, -2);
-		// -1 = value, -2 = tablestore entry
-		if (lua_isnil(L, -1))
-			return 1; // Just return nil; avoid setting LUA_REFNIL
-
-		lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->model->valuestore_ref);
-		// -1 = valuestore, -2 = value, -3 = tablestore entry
-		lua_pushvalue(L, -2);
-		// -1 = value, -2 = valuestore, -3 = value, -4 = tablestore entry
-		child_ref = luaL_ref(L, -2);
-		// -1 = valuestore, -2 = value, -3 = tablestore entry
-		lua_pushvalue(L, 2);
-		// -1 = key, -2 = valuestore, -3 = value, -4 = tablestore entry
-		lua_replace(L, -2);
-		// -1 = key, -2 = value, -3 = tablestore entry
-		lua_pushnumber(L, child_ref);
-		// -1 = child ref, -2 = key, -3 = value, -4 = tablestore entry
-		lua_rawset(L, -4);
-		// -1 = value, -2 = tablestore entry
-		lua_replace(L, -2);
-		// -1 = value
-	}
-	else
-	{
-		child_ref = (int)lua_tonumber(L, -1);
-		// -1 = child ref, -2 = tablestore entry
-		lua_pop(L, 2);
-
-		lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->model->valuestore_ref);
-		// -1 = valuestore
-		lua_rawgeti(L, -1, child_ref);
-		// -1 = value, -2 = valuestore
-		lua_replace(L, -2);
-		// -1 = value
+		luaL_error(L, "DataModel closed");
+		return 0;
 	}
 
-	if (lua_type(L, -1) == LUA_TTABLE)
-	{
-		NewTableProxy(proxy->model, proxy->key_ref);
-		// -1 = value
-		lua_pushvalue(L, -1);
-		// -1 = value, -2 = value
-		SetValue(proxy->model, child_ref);
-		// -1 = value
-	}
-
+	PushTrackedChildValue(L, proxy->state, proxy->table_ref, proxy->root_key_ref, 2);
 	return 1;
 }
 
 static int TableProxySet(lua_State* L)
 {
 	// 1 = table proxy, 2 = key, 3 = value
-	struct TableProxy* proxy = (struct TableProxy*)lua_touserdata(L, 1);
-
-	struct TableProxy* value_proxy = ToTableProxy(L, 3);
-	if (value_proxy != nullptr)
+	TableProxy* proxy = ToTableProxy(L, 1);
+	if (!proxy || !proxy->state || proxy->state->closed)
 	{
-		PushValue(proxy->model, value_proxy->table_ref);
-		lua_replace(L, 3);
+		luaL_error(L, "DataModel closed");
+		return 0;
 	}
 
-	lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->model->valuestore_ref);
-	// -1 = valuestore
-	lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->model->tablestore_ref);
-	// -1 = tablestore, -2 = valuestore
-	lua_rawgeti(L, -1, proxy->table_ref);
-	// -1 = tablestore entry, -2 = tablestore, -3 = valuestore
-	lua_replace(L, -2);
-	// -1 = tablestore entry, -2 = valuestore
-	lua_pushvalue(L, 2);
-	// -1 = key, -2 = tablestore entry, -3 = valuestore
-	lua_rawget(L, -2);
-	// -1 = child ref, -2 = tablestore entry, -3 = valuestore
+	SharedPtr<LuaDataModelState> state = proxy->state;
+	const int table_ref = proxy->table_ref;
+	const int root_key_ref = proxy->root_key_ref;
 
-	if (lua_isnil(L, -1))
+	// Unwrap TableProxy values to their underlying raw table.
+	if (TableProxy* value_proxy = ToTableProxy(L, 3))
 	{
-		if (lua_isnil(L, 3))
-			return 0;
+		if (value_proxy->state && !value_proxy->state->closed && value_proxy->table_ref != LUA_REFNIL)
+		{
+			PushValue(value_proxy->state.get(), value_proxy->table_ref);
+			lua_replace(L, 3);
+		}
+		else
+		{
+			lua_pushnil(L);
+			lua_replace(L, 3);
+		}
+	}
 
+	// Keep the underlying raw Lua table synchronized as the single source of truth.
+	PushValue(state.get(), table_ref);
+	const int raw_tbl_idx = lua_gettop(L);
+	if (lua_type(L, raw_tbl_idx) != LUA_TTABLE)
+	{
 		lua_pop(L, 1);
-		// -1 = tablestore entry, -2 = valuestore
-		lua_pushvalue(L, 3);
-		// -1 = value, -2 = tablestore entry, -3 = valuestore
-		if (lua_type(L, -1) == LUA_TTABLE)
-			NewTableProxy(proxy->model, proxy->key_ref);
-		int child_ref = luaL_ref(L, -3);
-		// -1 = tablestore entry, -2 = valuestore
-		lua_pushvalue(L, 2);
-		// -1 = key, -2 = tablestore entry, -3 = valuestore
-		lua_pushnumber(L, child_ref);
-		// -1 = child ref, -2 = key, -3 = tablestore entry, -4 = valuestore
-		lua_rawset(L, -3);
-		// -1 = tablestore entry, -2 = valuestore
 		return 0;
 	}
 
-	int child_ref = (int)lua_tonumber(L, -1);
-	lua_pop(L, 3);
-
-	PushValue(proxy->model, child_ref);
-	// -1 = prev value
-
-	if (lua_rawequal(L, -1, 3))
-		return 0;
-
+	lua_pushvalue(L, 2);
+	lua_rawget(L, raw_tbl_idx);
+	const bool prev_raw_nil = lua_isnil(L, -1);
+	const bool raw_unchanged = lua_rawequal(L, -1, 3);
 	lua_pop(L, 1);
 
+	lua_pushvalue(L, 2);
 	lua_pushvalue(L, 3);
-	// -1 = value
+	lua_rawset(L, raw_tbl_idx);
+	lua_pop(L, 1); // pop raw_tbl
+
+	const int child_ref = LookupChildRef(state.get(), table_ref, 2);
+
+	if (lua_isnil(L, 3))
+	{
+		if (child_ref != LUA_REFNIL)
+		{
+			EnsureTablestoreEntry(L, state.get(), table_ref);
+			lua_pushvalue(L, 2);
+			lua_pushnil(L);
+			lua_rawset(L, -3);
+			lua_pop(L, 1);
+
+			ClearSlotParentKey(L, state.get(), child_ref);
+
+			lua_rawgeti(L, LUA_REGISTRYINDEX, state->valuestore_ref);
+			luaL_unref(L, -1, child_ref);
+			lua_pop(L, 1);
+
+			DirtyRootKey(state.get(), root_key_ref);
+		}
+		else if (!prev_raw_nil)
+		{
+			DirtyRootKey(state.get(), root_key_ref);
+		}
+		return 0;
+	}
+
+	if (child_ref == LUA_REFNIL)
+	{
+		lua_pushvalue(L, 3);
+		if (lua_type(L, -1) == LUA_TTABLE)
+			NewTableProxy(state, root_key_ref);
+
+		lua_rawgeti(L, LUA_REGISTRYINDEX, state->valuestore_ref);
+		lua_pushvalue(L, -2);
+		const int new_child_ref = luaL_ref(L, -2);
+		lua_pop(L, 2);
+
+		EnsureTablestoreEntry(L, state.get(), table_ref);
+		lua_pushvalue(L, 2);
+		lua_pushinteger(L, new_child_ref);
+		lua_rawset(L, -3);
+		lua_pop(L, 1);
+
+		RecordSlotParentKey(L, state.get(), new_child_ref, table_ref, 2);
+		DirtyRootKey(state.get(), root_key_ref);
+		return 0;
+	}
+
+	if (raw_unchanged)
+	{
+		// Primitives identical or self-assigning the same raw table reference.
+		PushValue(state.get(), child_ref);
+		bool cached_matches = lua_rawequal(L, -1, 3) != 0;
+		if (!cached_matches)
+		{
+			if (TableProxy* existing_proxy = ToTableProxy(L, -1))
+			{
+				PushValue(state.get(), existing_proxy->table_ref);
+				cached_matches = lua_rawequal(L, -1, 3) != 0;
+				lua_pop(L, 1);
+			}
+		}
+		lua_pop(L, 1);
+		if (cached_matches)
+			return 0;
+	}
+
+	lua_pushvalue(L, 3);
 	if (lua_type(L, -1) == LUA_TTABLE)
-		NewTableProxy(proxy->model, proxy->key_ref);
-	SetValue(proxy->model, child_ref);
+		NewTableProxy(state, root_key_ref);
+	SetValue(state.get(), child_ref);
 
-	lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->model->keystore_ref);
-	// -1 = keystore
-	lua_rawgeti(L, -1, proxy->key_ref);
-	// -1 = root key, -2 = keystore
-	proxy->model->handle.DirtyVariable(lua_tostring(L, -1));
-	lua_pop(L, 2);
-
+	DirtyRootKey(state.get(), root_key_ref);
 	return 0;
+}
+
+static int TableProxyLen(lua_State* L)
+{
+	TableProxy* proxy = ToTableProxy(L, 1);
+	if (!proxy || !proxy->state || proxy->state->closed)
+	{
+		luaL_error(L, "DataModel closed");
+		return 0;
+	}
+
+	PushValue(proxy->state.get(), proxy->table_ref);
+	lua_Integer len = 0;
+	if (lua_type(L, -1) == LUA_TTABLE)
+		len = luaL_len(L, -1);
+	lua_pop(L, 1);
+	lua_pushinteger(L, len);
+	return 1;
+}
+
+static int TableProxyPairsNext(lua_State* L)
+{
+	TableProxy* proxy = ToTableProxy(L, 1);
+	if (!proxy || !proxy->state || proxy->state->closed)
+		return 0;
+
+	SharedPtr<LuaDataModelState> state = proxy->state;
+	PushValue(state.get(), proxy->table_ref);
+	const int raw_tbl_idx = lua_gettop(L);
+	if (lua_type(L, raw_tbl_idx) != LUA_TTABLE)
+	{
+		lua_pop(L, 1);
+		return 0;
+	}
+
+	lua_pushvalue(L, 2); // previous key (or nil)
+	if (lua_next(L, raw_tbl_idx) == 0)
+	{
+		lua_pop(L, 1);
+		return 0;
+	}
+
+	// Stack: [raw_tbl, next_key, raw_value]
+	lua_pop(L, 1); // discard raw_value; fetch tracked value instead
+	PushTrackedChildValue(L, state, proxy->table_ref, proxy->root_key_ref, -1);
+	lua_remove(L, raw_tbl_idx);
+	return 2;
+}
+
+static int TableProxyPairs(lua_State* L)
+{
+	TableProxy* proxy = ToTableProxy(L, 1);
+	if (!proxy || !proxy->state || proxy->state->closed)
+	{
+		luaL_error(L, "DataModel closed");
+		return 0;
+	}
+
+	lua_pushcfunction(L, TableProxyPairsNext);
+	lua_pushvalue(L, 1);
+	lua_pushnil(L);
+	return 3;
+}
+
+static int TableProxyIpairsNext(lua_State* L)
+{
+	TableProxy* proxy = ToTableProxy(L, 1);
+	if (!proxy || !proxy->state || proxy->state->closed)
+		return 0;
+
+	const lua_Integer next_index = luaL_checkinteger(L, 2) + 1;
+	lua_pushinteger(L, next_index);
+	PushTrackedChildValue(L, proxy->state, proxy->table_ref, proxy->root_key_ref, -1);
+	if (lua_isnil(L, -1))
+	{
+		lua_pop(L, 2);
+		return 0;
+	}
+	return 2;
+}
+
+static int TableProxyIpairs(lua_State* L)
+{
+	TableProxy* proxy = ToTableProxy(L, 1);
+	if (!proxy || !proxy->state || proxy->state->closed)
+	{
+		luaL_error(L, "DataModel closed");
+		return 0;
+	}
+
+	lua_pushcfunction(L, TableProxyIpairsNext);
+	lua_pushvalue(L, 1);
+	lua_pushinteger(L, 0);
+	return 3;
 }
 
 static int TableProxyGc(lua_State* L)
 {
-	struct TableProxy* proxy = (struct TableProxy*)lua_touserdata(L, 1);
+	TableProxy* proxy = ToTableProxy(L, 1);
+	if (!proxy)
+		return 0;
 
-	if (proxy->model->valuestore_ref != LUA_NOREF)
+	if (proxy->state && !proxy->state->closed && proxy->state->L == L && proxy->table_ref != LUA_NOREF)
 	{
-		lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->model->valuestore_ref);
-		lua_pushnil(L);
-		lua_rawseti(L, -2, proxy->table_ref);
-		lua_pop(L, 1);
-	}
-
-	if (proxy->model->tablestore_ref != LUA_NOREF)
-	{
-		lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->model->tablestore_ref);
-		lua_pushnil(L);
-		lua_rawseti(L, -2, proxy->table_ref);
-		lua_pop(L, 1);
+		if (proxy->state->valuestore_ref != LUA_NOREF)
+		{
+			lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->state->valuestore_ref);
+			lua_pushnil(L);
+			lua_rawseti(L, -2, proxy->table_ref);
+			lua_pop(L, 1);
+		}
+		if (proxy->state->tablestore_ref != LUA_NOREF)
+		{
+			lua_rawgeti(L, LUA_REGISTRYINDEX, proxy->state->tablestore_ref);
+			lua_pushnil(L);
+			lua_rawseti(L, -2, proxy->table_ref);
+			lua_pop(L, 1);
+		}
 	}
 
 	proxy->table_ref = LUA_NOREF;
-
+	proxy->~TableProxy();
 	return 0;
 }
 
-static struct TableProxy* NewTableProxy(struct LuaDataModel* model, int key_ref)
+static TableProxy* NewTableProxy(const SharedPtr<LuaDataModelState>& state, int root_key_ref)
 {
-	// -1 = table
-	lua_State* L = model->L;
+	// Expects raw table at top of stack; replaces it with the new TableProxy userdata.
+	lua_State* L = state->L;
 
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->valuestore_ref);
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->valuestore_ref);
 	lua_pushvalue(L, -2);
-	int table_ref = luaL_ref(L, -2);
-	lua_pop(L, 2);
+	const int table_ref = luaL_ref(L, -2);
+	lua_pop(L, 2); // pop valuestore and raw table
 
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->tablestore_ref);
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->tablestore_ref);
 	lua_newtable(L);
 	lua_rawseti(L, -2, table_ref);
 	lua_pop(L, 1);
 
-	struct TableProxy* proxy = (struct TableProxy*)lua_newuserdata(L, sizeof(*proxy));
-	// -1 = proxy
-	proxy->model = model;
-	proxy->table_ref = table_ref;
-	proxy->key_ref = key_ref;
+	void* mem = lua_newuserdata(L, sizeof(TableProxy));
+	TableProxy* proxy = new (mem) TableProxy{state, table_ref, root_key_ref};
 
 	if (luaL_newmetatable(L, RMLTABLEPROXY))
 	{
 		luaL_Reg l[] = {
 			{"__index", TableProxyGet},
 			{"__newindex", TableProxySet},
+			{"__len", TableProxyLen},
+			{"__pairs", TableProxyPairs},
+			{"__ipairs", TableProxyIpairs},
 			{"__gc", TableProxyGc},
 			{nullptr, nullptr},
 		};
@@ -529,112 +822,119 @@ static struct TableProxy* NewTableProxy(struct LuaDataModel* model, int key_ref)
 	return proxy;
 }
 
-static void BindVariable(struct LuaDataModel* model)
-{
-	// -1 = value, -2 = key
-	lua_State* L = model->L;
+// -- Root DataModel bindings & metamethods --
 
-	struct TableProxy* value_proxy = ToTableProxy(L, -1);
-	if (value_proxy != nullptr)
+static void BindVariable(const SharedPtr<LuaDataModelState>& state, bool mark_dirty)
+{
+	// Stack: -2 = key, -1 = value. Leaves stack balanced (-2 = key, -1 = value).
+	lua_State* L = state->L;
+
+	// Root data model variable names must be strings. Copy key before lua_tostring to keep lua_next safe.
+	lua_pushvalue(L, -2);
+	const char* key_cstr = lua_tostring(L, -1);
+	String key = key_cstr ? String(key_cstr) : String();
+	lua_pop(L, 1);
+	if (key.empty())
+		return;
+
+	if (TableProxy* existing_proxy = ToTableProxy(L, -1))
 	{
-		lua_pop(L, 1);
-		PushValue(model, value_proxy->table_ref);
+		if (existing_proxy->state && !existing_proxy->state->closed && existing_proxy->table_ref != LUA_REFNIL)
+		{
+			lua_pop(L, 1);
+			PushValue(existing_proxy->state.get(), existing_proxy->table_ref);
+		}
+		else
+		{
+			lua_pop(L, 1);
+			lua_pushnil(L);
+		}
 	}
 
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->valuestore_ref);
-	// -1 = valuestore, -2 = value, -3 = key
+	const bool is_function = (lua_type(L, -1) == LUA_TFUNCTION);
+
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->valuestore_ref);
 	lua_pushvalue(L, -2);
-	// -1 = value, -2 = valuestore, -3 = value, -4 = key
-	value_proxy = lua_type(L, -1) == LUA_TTABLE ? NewTableProxy(model, LUA_REFNIL) : nullptr;
-	int ref = luaL_ref(L, -2);
+	TableProxy* value_proxy = (lua_type(L, -1) == LUA_TTABLE) ? NewTableProxy(state, LUA_REFNIL) : nullptr;
+	const int ref = luaL_ref(L, -2);
 	if (value_proxy != nullptr)
-		value_proxy->key_ref = ref;
-	// -1 = valuestore, -2 = value, -3 = key
-	lua_pop(L, 1);
-	// -1 = value, -2 = key
+		value_proxy->root_key_ref = ref;
+	lua_pop(L, 1); // pop valuestore
 
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->tablestore_ref);
-	// -1 = tablestore, -2 = value, -3 = key
-	lua_rawgeti(L, -1, model->model_ref);
-	// -1 = tablestore entry, -2 = tablestore, -2 = value, -3 = key
-	lua_replace(L, -2);
-	// -1 = tablestore entry, -2 = value, -3 = key
-	lua_pushvalue(L, -3);
-	// -1 = key, -2 = tablestore entry, -3 = value, -4 = key
-	lua_pushnumber(L, ref);
-	// -1 = ref, -2 = key, -3 = tablestore entry, -4 = value, -5 = key
+	EnsureTablestoreEntry(L, state.get(), state->model_ref);
+	lua_pushvalue(L, -3); // key
+	lua_pushinteger(L, ref);
 	lua_rawset(L, -3);
-	// -1 = tablestore entry, -2 = value, -3 = key
 	lua_pop(L, 1);
-	// -1 = value, -2 = key
 
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->keystore_ref);
-	// -1 = keystore, -2 = value, -3 = key
-	lua_pushvalue(L, -3);
-	// -1 = key, -2 = keystore, -3 = value, -4 = key
+	lua_rawgeti(L, LUA_REGISTRYINDEX, state->keystore_ref);
+	lua_pushvalue(L, -3); // key
 	lua_rawseti(L, -2, ref);
-	// -1 = keystore, -2 = value, -3 = key
-	lua_pop(L, 1);
-	// -1 = value, -2 = key
-
-	// Root data model variable names are assumed to be strings. But lua_tostring
-	// actually converts the value on the stack to a string, which can cause a
-	// problem for lua_next. So call it on a copy, just to be safe.
-	lua_pushvalue(L, -2);
-	const char* key = lua_tostring(L, -1);
 	lua_pop(L, 1);
 
-	if (lua_type(L, -1) == LUA_TFUNCTION)
+	if (is_function)
 	{
-		model->constructor.BindEventCallback(key, [=](DataModelHandle, Event& event, const VariantList& varlist) {
-			PushValue(model, ref);
+		state->constructor.BindEventCallback(key, [state, ref](DataModelHandle, Event& event, const VariantList& varlist) {
+			if (state->closed || !state->L)
+				return;
+			lua_State* cb_L = state->L;
+			PushValue(state.get(), ref);
 			luabind::invoke(
-				L,
+				cb_L,
 				[&]() {
-					LuaType<Event>::push(L, &event);
+					LuaType<Event>::push(cb_L, &event);
 					for (const auto& variant : varlist)
-					{
-						PushVariant(L, &variant);
-					}
-					lua_call(L, (int)varlist.size() + 1, 0);
+						PushVariant(cb_L, &variant);
+					lua_call(cb_L, static_cast<int>(varlist.size()) + 1, 0);
 				},
 				1);
+		});
+
+		state->constructor.BindTransformFunc(key, [state, ref](const VariantList& arguments) -> Variant {
+			Variant out_result;
+			if (state->closed || !state->L)
+				return out_result;
+			lua_State* cb_L = state->L;
+			const int top = lua_gettop(cb_L);
+			PushValue(state.get(), ref);
+			if (lua_type(cb_L, -1) == LUA_TFUNCTION)
+				luabind::invoke_transform(cb_L, lua_gettop(cb_L), arguments, out_result);
+			lua_settop(cb_L, top);
+			return out_result;
 		});
 	}
 	else
 	{
-		model->constructor.BindCustomDataVariable(key, DataVariable(model->objectDef, (void*)(intptr_t)ref));
+		state->constructor.BindCustomDataVariable(key, DataVariable(state->object_def.get(), reinterpret_cast<void*>(static_cast<intptr_t>(ref))));
+		if (mark_dirty)
+			state->handle.DirtyVariable(key);
 	}
 }
 
 static int lDataModelGet(lua_State* L)
 {
 	// 1 = data model, 2 = key
-	struct LuaDataModel* model = (struct LuaDataModel*)lua_touserdata(L, 1);
-	if (model->model_ref == LUA_NOREF)
+	LuaDataModelUserdata* ud = ToDataModelUserdata(L, 1);
+	if (!ud || !ud->state || ud->state->closed)
 	{
 		luaL_error(L, "DataModel closed");
 		return 0;
 	}
 
-	lua_pushvalue(L, 2);
-	int child_ref = ChildRef(model, model->model_ref);
-	lua_pop(L, 1);
-
+	SharedPtr<LuaDataModelState> state = ud->state;
+	const int child_ref = LookupChildRef(state.get(), state->model_ref, 2);
 	if (child_ref == LUA_REFNIL)
 	{
 		lua_pushnil(L);
 		return 1;
 	}
 
-	lua_rawgeti(L, LUA_REGISTRYINDEX, model->valuestore_ref);
-	lua_rawgeti(L, -1, child_ref);
-
+	PushValue(state.get(), child_ref);
 	if (lua_type(L, -1) == LUA_TTABLE)
 	{
-		NewTableProxy(model, child_ref);
+		NewTableProxy(state, child_ref);
 		lua_pushvalue(L, -1);
-		lua_rawseti(L, -3, child_ref);
+		SetValue(state.get(), child_ref);
 	}
 
 	return 1;
@@ -643,171 +943,262 @@ static int lDataModelGet(lua_State* L)
 static int lDataModelSet(lua_State* L)
 {
 	// 1 = data model, 2 = key, 3 = value
-	struct LuaDataModel* model = (struct LuaDataModel*)lua_touserdata(L, 1);
-	if (model->model_ref == LUA_NOREF)
+	LuaDataModelUserdata* ud = ToDataModelUserdata(L, 1);
+	if (!ud || !ud->state || ud->state->closed)
 	{
 		luaL_error(L, "DataModel closed");
 		return 0;
 	}
 
-	lua_pushvalue(L, 2);
-	int child_ref = ChildRef(model, model->model_ref);
-	lua_pop(L, 1);
+	SharedPtr<LuaDataModelState> state = ud->state;
+	const int child_ref = LookupChildRef(state.get(), state->model_ref, 2);
 
 	if (child_ref == LUA_REFNIL)
 	{
-		BindVariable(model);
+		if (lua_isnil(L, 3))
+			return 0;
+		lua_pushvalue(L, 2);
+		lua_pushvalue(L, 3);
+		BindVariable(state, true);
+		lua_pop(L, 2);
 		return 0;
 	}
 
 	lua_pushvalue(L, 3);
-	struct TableProxy* value_proxy = ToTableProxy(L, -1);
-	if (value_proxy != nullptr)
+	if (TableProxy* value_proxy = ToTableProxy(L, -1))
 	{
 		lua_pop(L, 1);
-		PushValue(model, value_proxy->table_ref);
+		if (value_proxy->state && !value_proxy->state->closed && value_proxy->table_ref != LUA_REFNIL)
+			PushValue(value_proxy->state.get(), value_proxy->table_ref);
+		else
+			lua_pushnil(L);
 	}
 
 	if (lua_type(L, -1) == LUA_TTABLE)
-		NewTableProxy(model, child_ref);
-	SetValue(model, child_ref);
+		NewTableProxy(state, child_ref);
+	SetValue(state.get(), child_ref);
 
-	lua_pushvalue(L, 2);
-	model->handle.DirtyVariable(lua_tostring(L, -1));
-	lua_pop(L, 1);
-
+	DirtyRootKey(state.get(), child_ref);
 	return 0;
 }
 
-void PushDataModelsTable(lua_State* L)
+static int lDataModelGc(lua_State* L)
 {
-	static constexpr auto datamodels_key = "datamodels";
+	LuaDataModelUserdata* ud = ToDataModelUserdata(L, 1);
+	if (ud)
+		ud->~LuaDataModelUserdata();
+	return 0;
+}
 
-	lua_pushstring(L, datamodels_key);
+// Pushes registry[DATAMODELS_REGISTRY_KEY] (creating if needed and create_if_missing is true).
+static bool PushDataModelsRootTable(lua_State* L, bool create_if_missing)
+{
+	lua_pushstring(L, DATAMODELS_REGISTRY_KEY);
 	lua_rawget(L, LUA_REGISTRYINDEX);
-
 	if (lua_type(L, -1) == LUA_TTABLE)
-		return;
+		return true;
 
 	lua_pop(L, 1);
+	if (!create_if_missing)
+		return false;
+
 	lua_newtable(L);
-	lua_pushstring(L, datamodels_key);
+	lua_pushstring(L, DATAMODELS_REGISTRY_KEY);
 	lua_pushvalue(L, -2);
 	lua_rawset(L, LUA_REGISTRYINDEX);
+	return true;
 }
+
+// Pushes registry[DATAMODELS_REGISTRY_KEY][context] (creating if needed and create_if_missing is true).
+static bool PushContextDataModelsTable(lua_State* L, Context* context, bool create_if_missing)
+{
+	if (!PushDataModelsRootTable(L, create_if_missing))
+		return false;
+
+	lua_pushlightuserdata(L, context);
+	lua_rawget(L, -2);
+	if (lua_type(L, -1) == LUA_TTABLE)
+	{
+		lua_replace(L, -2);
+		return true;
+	}
+
+	lua_pop(L, 1);
+	if (!create_if_missing)
+	{
+		lua_pop(L, 1);
+		return false;
+	}
+
+	lua_newtable(L);
+	lua_pushlightuserdata(L, context);
+	lua_pushvalue(L, -2);
+	lua_rawset(L, -4);
+	lua_replace(L, -2);
+	return true;
+}
+
+static void DetachModelFromRegistry(lua_State* L, Context* context, const String& name, bool remove_from_context)
+{
+	if (!L || !context)
+		return;
+
+	const int top = lua_gettop(L);
+	if (!PushContextDataModelsTable(L, context, false))
+		return;
+
+	lua_pushlstring(L, name.data(), name.size());
+	lua_rawget(L, -2);
+	LuaDataModelUserdata* ud = ToDataModelUserdata(L, -1);
+	SharedPtr<LuaDataModelState> state = ud ? ud->state : nullptr;
+	lua_pop(L, 1); // pop userdata
+
+	if (state)
+	{
+		lua_pushlstring(L, name.data(), name.size());
+		lua_pushnil(L);
+		lua_rawset(L, -3);
+		lua_settop(L, top);
+		state->Close(L, remove_from_context);
+		return;
+	}
+
+	lua_settop(L, top);
+}
+
+} // namespace
 
 bool OpenLuaDataModel(lua_State* L, Context* context, int name_index, int table_index)
 {
-	String name = luaL_checkstring(L, name_index);
+	if (!L || !context)
+		return false;
+
+	name_index = lua_absindex(L, name_index);
+	table_index = lua_absindex(L, table_index);
+
+	const String name = luaL_checkstring(L, name_index);
 	luaL_checktype(L, table_index, LUA_TTABLE);
+
+	// If a Lua data model with this name is already open on this context, cleanly close it before reopening.
+	DetachModelFromRegistry(L, context, name, true);
 
 	DataModelConstructor constructor = context->CreateDataModel(name);
 	if (!constructor)
 	{
 		constructor = context->GetDataModel(name);
 		if (!constructor)
-		{
 			return false;
-		}
 	}
 
-	struct LuaDataModel* model = (struct LuaDataModel*)lua_newuserdata(L, sizeof(*model));
-	model->L = L;
-	model->constructor = constructor;
-	model->handle = constructor.GetModelHandle();
-	model->objectDef = new LuaObjectDef(model);
+	SharedPtr<LuaDataModelState> state = MakeShared<LuaDataModelState>();
+	state->L = L;
+	state->context = context;
+	state->name = name;
+	state->constructor = constructor;
+	state->handle = constructor.GetModelHandle();
+	state->object_def = MakeUnique<LuaObjectDef>(state.get());
 
-	lua_newtable(L);
-	lua_pushvalue(L, -2);
-	model->model_ref = luaL_ref(L, -2);
-	model->valuestore_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-
-	lua_newtable(L);
-	lua_newtable(L);
-	lua_rawseti(L, -2, model->model_ref);
-	model->tablestore_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-
-	lua_newtable(L);
-	model->keystore_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-
-	lua_pushnil(L);
-	while (lua_next(L, table_index) != 0)
-	{
-		BindVariable(model);
-		lua_pop(L, 1);
-	}
+	void* mem = lua_newuserdata(L, sizeof(LuaDataModelUserdata));
+	new (mem) LuaDataModelUserdata{state};
+	const int model_ud_idx = lua_gettop(L);
 
 	if (luaL_newmetatable(L, RMLDATAMODEL))
 	{
 		luaL_Reg l[] = {
 			{"__index", lDataModelGet},
 			{"__newindex", lDataModelSet},
+			{"__gc", lDataModelGc},
 			{nullptr, nullptr},
 		};
 		luaL_setfuncs(L, l, 0);
 	}
-	lua_setmetatable(L, -2);
-	// -1 = data model
+	lua_setmetatable(L, model_ud_idx);
 
-	PushDataModelsTable(L);
-	// -1 = data models table, -2 = data model
-	lua_pushvalue(L, name_index);
-	// -1 = name, -2 = data models table, -3 = data model
-	lua_pushvalue(L, -3);
-	// -1 = data model, -2 = name, -3 = data models table, -4 = data model
+	lua_newtable(L);
+	lua_pushvalue(L, model_ud_idx);
+	state->model_ref = luaL_ref(L, -2);
+	state->valuestore_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+
+	lua_newtable(L);
+	lua_newtable(L);
+	lua_rawseti(L, -2, state->model_ref);
+	state->tablestore_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+
+	lua_newtable(L);
+	state->keystore_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+
+	lua_newtable(L);
+	state->slotparent_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+
+	lua_newtable(L);
+	state->slotkey_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+
+	lua_pushnil(L);
+	while (lua_next(L, table_index) != 0)
+	{
+		BindVariable(state, false);
+		lua_pop(L, 1);
+	}
+
+	PushContextDataModelsTable(L, context, true);
+	lua_pushlstring(L, name.data(), name.size());
+	lua_pushvalue(L, model_ud_idx);
 	lua_rawset(L, -3);
-	// -1 = data models table, -2 = data model
-	lua_pop(L, 1);
-	// -1 = data model
+	lua_pop(L, 1); // pop context datamodels table
 
 	return true;
 }
 
 void CloseLuaDataModel(lua_State* L, Context* context, int name_index)
 {
-	String name = luaL_checkstring(L, name_index);
-
-	PushDataModelsTable(L);
-	// -1 = data models table
-	lua_pushvalue(L, name_index);
-	// -1 = name, -2 = data models table
-	lua_rawget(L, -2);
-	// -1 = data model / nil, -2 = data models table
-	struct LuaDataModel* model = (struct LuaDataModel*)luaL_testudata(L, -1, RMLDATAMODEL);
-	lua_pop(L, 2);
-
-	if (model == nullptr)
+	if (!L || !context)
 		return;
 
-	lua_pushnil(L);
-	lua_rawseti(L, LUA_REGISTRYINDEX, model->valuestore_ref);
-	model->valuestore_ref = LUA_NOREF;
+	const String name = luaL_checkstring(L, name_index);
+	DetachModelFromRegistry(L, context, name, true);
+}
+
+void OnLuaDataModelDestroy(lua_State* L, Context* context, const String& name)
+{
+	DetachModelFromRegistry(L, context, name, false);
+}
+
+void CloseAllLuaDataModels(lua_State* L)
+{
+	if (!L)
+		return;
+
+	const int top = lua_gettop(L);
+	if (!PushDataModelsRootTable(L, false))
+		return;
+
+	Vector<SharedPtr<LuaDataModelState>> active_states;
+	const int root_idx = lua_gettop(L);
 
 	lua_pushnil(L);
-	lua_rawseti(L, LUA_REGISTRYINDEX, model->tablestore_ref);
-	model->tablestore_ref = LUA_NOREF;
+	while (lua_next(L, root_idx) != 0)
+	{
+		if (lua_type(L, -1) == LUA_TTABLE)
+		{
+			const int ctx_tbl_idx = lua_gettop(L);
+			lua_pushnil(L);
+			while (lua_next(L, ctx_tbl_idx) != 0)
+			{
+				if (LuaDataModelUserdata* ud = ToDataModelUserdata(L, -1); ud && ud->state)
+					active_states.push_back(ud->state);
+				lua_pop(L, 1);
+			}
+		}
+		lua_pop(L, 1);
+	}
 
+	lua_pushstring(L, DATAMODELS_REGISTRY_KEY);
 	lua_pushnil(L);
-	lua_rawseti(L, LUA_REGISTRYINDEX, model->keystore_ref);
-	model->keystore_ref = LUA_NOREF;
+	lua_rawset(L, LUA_REGISTRYINDEX);
+	lua_settop(L, top);
 
-	model->L = nullptr;
-	delete model->objectDef;
-	model->objectDef = nullptr;
-
-	model->model_ref = LUA_NOREF;
-
-	PushDataModelsTable(L);
-	// -1 = data models table
-	lua_pushvalue(L, name_index);
-	// -1 = name, -2 = data models table
-	lua_pushnil(L);
-	// -1 = nil, -2 = name, -3 = data models table
-	lua_rawset(L, -3);
-	// -1 = data models table
-	lua_pop(L, 1);
-
-	context->RemoveDataModel(name);
+	for (SharedPtr<LuaDataModelState>& state : active_states)
+		state->Close(L, false);
 }
 
 } // namespace Lua

@@ -12,6 +12,7 @@ namespace Lua {
 
 #if LUA_VERSION_NUM < 502
 	#define lua_setuservalue(L, i) (luaL_checktype((L), -1, LUA_TTABLE), lua_setfenv((L), (i)))
+	#define lua_rawlen(L, i) lua_objlen((L), (i))
 
 	inline int lua_absindex(lua_State* L, int idx)
 	{
@@ -21,8 +22,8 @@ namespace Lua {
 			return idx;
 	}
 
-	void lua_len(lua_State* L, int i);
-	lua_Integer luaL_len(lua_State* L, int i);
+	RMLUILUA_API void lua_len(lua_State* L, int i);
+	RMLUILUA_API lua_Integer luaL_len(lua_State* L, int i);
 
 	// Plain Lua 5.1 lacks these parts of the Lua 5.2 C API. LuaJIT 2.1 provides them, and is recognized by also
 	// defining LUA_OK.
@@ -30,10 +31,10 @@ namespace Lua {
 		#define RMLUI_LUA_51_COMPAT
 		#define LUA_OK 0
 
-	void luaL_setfuncs(lua_State* L, const luaL_Reg* l, int nup);
-	void* luaL_testudata(lua_State* L, int i, const char* tname);
-	void luaL_traceback(lua_State* L, lua_State* L1, const char* msg, int level);
-	lua_Integer lua_tointegerx(lua_State* L, int i, int* isnum);
+	RMLUILUA_API void luaL_setfuncs(lua_State* L, const luaL_Reg* l, int nup);
+	RMLUILUA_API void* luaL_testudata(lua_State* L, int i, const char* tname);
+	RMLUILUA_API void luaL_traceback(lua_State* L, lua_State* L1, const char* msg, int level);
+	RMLUILUA_API lua_Integer lua_tointegerx(lua_State* L, int i, int* isnum);
 	#endif
 #endif
 

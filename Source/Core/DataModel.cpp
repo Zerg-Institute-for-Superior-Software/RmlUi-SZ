@@ -183,6 +183,25 @@ bool DataModel::BindEventCallback(const String& name, DataEventFunc event_func)
 	return true;
 }
 
+bool DataModel::BindTransformFunc(const String& name, DataTransformFunc transform_func)
+{
+	const char* name_error_str = LegalVariableName(name);
+	if (name_error_str)
+	{
+		Log::Message(Log::LT_WARNING, "Could not bind data transform function '%s'. %s", name.c_str(), name_error_str);
+		return false;
+	}
+
+	if (!transform_func)
+	{
+		Log::Message(Log::LT_WARNING, "Could not bind data transform function '%s' to data model, empty function provided.", name.c_str());
+		return false;
+	}
+
+	transform_funcs[name] = std::move(transform_func);
+	return true;
+}
+
 bool DataModel::InsertAlias(Element* element, const String& alias_name, DataAddress replace_with_address)
 {
 	if (replace_with_address.empty() || replace_with_address.front().name.empty())
@@ -350,6 +369,12 @@ void DataModel::DirtyAllVariables()
 
 bool DataModel::CallTransform(const String& name, const VariantList& arguments, Variant& out_result) const
 {
+	auto it = transform_funcs.find(name);
+	if (it != transform_funcs.end() && it->second)
+	{
+		out_result = it->second(arguments);
+		return true;
+	}
 	if (const auto transform_register = data_type_register->GetTransformFuncRegister())
 		return transform_register->Call(name, arguments, out_result);
 	return false;

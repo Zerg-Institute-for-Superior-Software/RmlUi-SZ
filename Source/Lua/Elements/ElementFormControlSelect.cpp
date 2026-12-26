@@ -39,7 +39,7 @@ int ElementFormControlSelectGetAttroptions(lua_State* L)
 {
 	ElementFormControlSelect* obj = LuaType<ElementFormControlSelect>::check(L, 1);
 	RMLUI_CHECK_OBJ(obj);
-	LuaType<SelectOptionsProxy>::emplace(L, obj);
+	LuaType<SelectOptionsProxy>::emplace(L, obj->GetObserverPtr());
 	return 1;
 }
 

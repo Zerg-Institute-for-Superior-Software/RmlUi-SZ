@@ -42,6 +42,11 @@ bool DataModelConstructor::BindEventCallback(const String& name, DataEventFunc e
 	return model->BindEventCallback(name, std::move(event_func));
 }
 
+bool DataModelConstructor::BindTransformFunc(const String& name, DataTransformFunc transform_func)
+{
+	return model->BindTransformFunc(name, std::move(transform_func));
+}
+
 bool DataModelConstructor::BindVariable(const String& name, DataVariable data_variable)
 {
 	return model->BindVariable(name, data_variable);

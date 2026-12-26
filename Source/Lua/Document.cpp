@@ -28,6 +28,10 @@ void ExtraInit<Document>(lua_State* L, int metatable_index)
 		lua_setfield(L, -2, "Keep");
 		lua_setglobal(L, "DocumentModal");
 	}
+	else
+	{
+		lua_pop(L, 1);
+	}
 
 	// create the DocumentFocus table
 	lua_getglobal(L, "DocumentFocus");
@@ -44,6 +48,10 @@ void ExtraInit<Document>(lua_State* L, int metatable_index)
 		lua_pushinteger(L, (int)FocusFlag::Auto);
 		lua_setfield(L, -2, "Auto");
 		lua_setglobal(L, "DocumentFocus");
+	}
+	else
+	{
+		lua_pop(L, 1);
 	}
 }
 

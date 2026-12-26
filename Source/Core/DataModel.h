@@ -27,6 +27,7 @@ public:
 	bool BindFunc(const String& name, DataGetFunc get_func, DataSetFunc set_func);
 
 	bool BindEventCallback(const String& name, DataEventFunc event_func);
+	bool BindTransformFunc(const String& name, DataTransformFunc transform_func);
 
 	bool InsertAlias(Element* element, const String& alias_name, DataAddress replace_with_address);
 	bool EraseAliases(Element* element);
@@ -65,6 +66,7 @@ private:
 
 	UnorderedMap<String, UniquePtr<FuncDefinition>> function_variable_definitions;
 	UnorderedMap<String, DataEventFunc> event_callbacks;
+	UnorderedMap<String, DataTransformFunc> transform_funcs;
 
 	using ScopedAliases = UnorderedMap<Element*, SmallUnorderedMap<String, DataAddress>>;
 	ScopedAliases aliases;

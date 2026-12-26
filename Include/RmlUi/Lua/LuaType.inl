@@ -293,7 +293,10 @@ namespace Lua {
 			auto ptrHold = reinterpret_cast<storage_type*>(LuaTypeImpl::CheckScriptPtrUserdata(L, narg));
 			if (ptrHold == nullptr)
 				return nullptr;
-			return static_cast<T*>(ptrHold->get());
+			if constexpr (std::is_same_v<T, Element>)
+				return ptrHold->get();
+			else
+				return rmlui_dynamic_cast<T*>(ptrHold->get());
 		}
 		else
 		{

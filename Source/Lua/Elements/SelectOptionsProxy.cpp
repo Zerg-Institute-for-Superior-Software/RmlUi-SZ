@@ -13,8 +13,10 @@ int SelectOptionsProxy__index(lua_State* L)
 	{
 		SelectOptionsProxy* proxy = LuaType<SelectOptionsProxy>::check(L, 1);
 		RMLUI_CHECK_OBJ(proxy);
+		ElementFormControlSelect* owner = rmlui_dynamic_cast<ElementFormControlSelect*>(proxy->owner.get());
+		RMLUI_CHECK_OBJ(owner);
 		int index = (int)luaL_checkinteger(L, 2);
-		Element* opt = proxy->owner->GetOption(index - 1);
+		Element* opt = owner->GetOption(index - 1);
 		RMLUI_CHECK_OBJ(opt);
 		lua_newtable(L);
 		LuaType<Element>::push(L, opt);

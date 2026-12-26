@@ -1,12 +1,17 @@
 #pragma once
 
 #include <RmlUi/Core/Plugin.h>
+#include <RmlUi/Core/Types.h>
 #include <RmlUi/Lua/Header.h>
 #include <RmlUi/Lua/Lua.h>
 
 typedef struct lua_State lua_State;
 
 namespace Rml {
+
+class ElementInstancer;
+class EventListenerInstancer;
+
 namespace Lua {
 
 class LuaDocumentElementInstancer;
@@ -21,6 +26,11 @@ public:
 	LuaPlugin(lua_State* lua_state, const Options& options);
 
 	static lua_State* GetLuaState();
+	static LuaPlugin* GetInstance();
+	static const Options& GetOptions();
+	static void RegisterTagInstancer(const String& tag, ElementInstancer* instancer);
+
+	void Shutdown();
 
 private:
 	int GetEventClasses() override;
@@ -29,9 +39,22 @@ private:
 
 	void OnShutdown() override;
 
+	void OnDataModelDestroy(Context* context, const String& name) override;
+
 	LuaDocumentElementInstancer* lua_document_element_instancer = nullptr;
 	LuaEventListenerInstancer* lua_event_listener_instancer = nullptr;
+	ElementInstancer* previous_body_instancer = nullptr;
+	EventListenerInstancer* previous_event_listener_instancer = nullptr;
+
+	struct SavedTagInstancer {
+		String tag;
+		ElementInstancer* previous = nullptr;
+		ElementInstancer* registered = nullptr;
+	};
+	Vector<SavedTagInstancer> registered_tag_instancers;
+
 	bool owns_lua_state = false;
+	bool initialised = false;
 	Options options;
 };
 

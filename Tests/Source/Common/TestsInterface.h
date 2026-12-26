@@ -19,6 +19,8 @@ public:
 
 	void SetManualTime(double t);
 
+	const Rml::StringList& GetLoggedWarnings() const { return warnings; }
+
 	void Reset();
 
 private:
