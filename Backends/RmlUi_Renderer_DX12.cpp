@@ -942,6 +942,9 @@ RenderInterface_DX12::RenderInterface_DX12(void* p_window_handle, const Backend:
 
 	m_precompiled_fullscreen_quad_geometry = RenderInterface_DX12::CompileGeometry(mesh.vertices, mesh.indices);
 
+	constexpr Rml::byte white_pixel[4] = {255, 255, 255, 255};
+	m_white_texture = RenderInterface_DX12::GenerateTexture({white_pixel, 4}, {1, 1});
+
 #ifdef RMLUI_DX_DEBUG
 	Rml::Log::Message(Rml::Log::Type::LT_DEBUG, "DirectX 12 Initialize type: full");
 #endif
@@ -957,6 +960,7 @@ RenderInterface_DX12::~RenderInterface_DX12()
 
 	Update_PendingForDeletion_Geometry();
 	Update_PendingForDeletion_Textures();
+	Update_PendingForDeletion_BatchAllocations();
 
 	m_manager_render_layer.Shutdown();
 
@@ -967,6 +971,14 @@ RenderInterface_DX12::~RenderInterface_DX12()
 		Free_Geometry(reinterpret_cast<GeometryHandleType*>(m_precompiled_fullscreen_quad_geometry));
 		m_precompiled_fullscreen_quad_geometry = {};
 	}
+
+	if (m_white_texture)
+	{
+		Free_Texture(reinterpret_cast<TextureHandleType*>(m_white_texture));
+		m_white_texture = {};
+	}
+
+	Shutdown_BatchArenas();
 
 	m_manager_buffer.Shutdown();
 	m_manager_texture.Shutdown();
@@ -1164,6 +1176,10 @@ void RenderInterface_DX12::BeginFrame()
 		m_stencil_ref_value = 0;
 		m_is_scissor_was_set = false;
 
+		m_batch_vertex_arenas[m_current_back_buffer_index].cursor_bytes = 0;
+		m_batch_index_arenas[m_current_back_buffer_index].cursor_bytes = 0;
+		m_draw_batcher.BeginFrame();
+
 		SetTransform(nullptr);
 
 		m_manager_render_layer.BeginFrame(m_width, m_height);
@@ -1193,6 +1209,9 @@ void RenderInterface_DX12::EndFrame()
 
 	if (m_p_command_graphics_list)
 	{
+		FlushBatches();
+		m_draw_batcher.EndFrameStats();
+
 		RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "EndFrame");
 		D3D12_RESOURCE_BARRIER backbuffer_barrier_from_rt_to_present;
 
@@ -1373,6 +1392,7 @@ void RenderInterface_DX12::EndFrame()
 		WaitForFenceValue(m_current_back_buffer_index);
 		Update_PendingForDeletion_Geometry();
 		Update_PendingForDeletion_Textures();
+		Update_PendingForDeletion_BatchAllocations();
 		m_backbuffers_fence_values[m_current_back_buffer_index] = fence_value + 1;
 	}
 }
@@ -1380,6 +1400,7 @@ void RenderInterface_DX12::EndFrame()
 void RenderInterface_DX12::Clear()
 {
 	RMLUI_ZoneScopedN("DirectX 12 - Clear");
+	FlushBatches();
 	RMLUI_ASSERTMSG(m_p_command_graphics_list, "early calling prob!");
 	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "Clear");
 
@@ -1423,6 +1444,7 @@ void RenderInterface_DX12::SetViewport(int viewport_width, int viewport_height)
 	if (m_width != viewport_width || m_height != viewport_height)
 	{
 		Flush();
+		Update_PendingForDeletion_BatchAllocations();
 
 		if (m_p_depthstencil_resource)
 		{
@@ -1457,9 +1479,332 @@ void RenderInterface_DX12::SetViewport(int viewport_width, int viewport_height)
 	}
 }
 
+void RenderInterface_DX12::SetBatchingEnabled(bool enable)
+{
+	if (m_batching_enabled == enable)
+		return;
+	FlushBatches();
+	m_batching_enabled = enable;
+}
+
+void* RenderInterface_DX12::AllocateBatchUploadSlice(BatchUploadBuffer& arena, size_t bytes, size_t alignment, D3D12_GPU_VIRTUAL_ADDRESS& out_gpu_va)
+{
+	RMLUI_ASSERTMSG(m_p_allocator, "D3D12MA allocator must be initialized");
+	const size_t aligned_cursor = AlignUp(arena.cursor_bytes, alignment);
+	if (!arena.allocation || aligned_cursor + bytes > arena.capacity_bytes)
+	{
+		const size_t previous_capacity = arena.capacity_bytes;
+		if (arena.allocation)
+		{
+			m_pending_for_deletion_batch_allocations.push_back({arena.allocation, m_backbuffers_fence_values[m_current_back_buffer_index]});
+			arena = {};
+		}
+
+		constexpr size_t kMinInitialCapacity = 512u * 1024u;
+		const size_t target_capacity = previous_capacity ? (previous_capacity * 2u) : kMinInitialCapacity;
+		const size_t new_capacity = AlignUp(Rml::Math::Max(target_capacity, bytes), size_t(65536));
+
+		D3D12_RESOURCE_DESC desc_buffer = {};
+		desc_buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		desc_buffer.Alignment = 0;
+		desc_buffer.Width = static_cast<UINT64>(new_capacity);
+		desc_buffer.Height = 1;
+		desc_buffer.DepthOrArraySize = 1;
+		desc_buffer.MipLevels = 1;
+		desc_buffer.Format = DXGI_FORMAT_UNKNOWN;
+		desc_buffer.SampleDesc.Count = 1;
+		desc_buffer.SampleDesc.Quality = 0;
+		desc_buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		desc_buffer.Flags = D3D12_RESOURCE_FLAG_NONE;
+
+		D3D12MA::ALLOCATION_DESC desc_alloc = {};
+		desc_alloc.HeapType = D3D12_HEAP_TYPE_UPLOAD;
+
+		ID3D12Resource* p_resource = nullptr;
+		D3D12MA::Allocation* p_allocation = nullptr;
+		HRESULT hr = m_p_allocator->CreateResource(&desc_alloc, &desc_buffer, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, &p_allocation,
+			IID_PPV_ARGS(&p_resource));
+		RMLUI_DX_VERIFY_MSG(hr, "failed to create DX12 batch upload buffer");
+		if (FAILED(hr) || !p_allocation || !p_resource)
+			return nullptr;
+
+		// Release the extra ID3D12Resource reference so D3D12MA::Allocation owns the sole reference.
+		p_resource->Release();
+
+		void* p_mapped = nullptr;
+		D3D12_RANGE read_range = {0, 0};
+		hr = p_allocation->GetResource()->Map(0, &read_range, &p_mapped);
+		RMLUI_DX_VERIFY_MSG(hr, "failed to map DX12 batch upload buffer");
+		if (FAILED(hr) || !p_mapped)
+		{
+			p_allocation->Release();
+			return nullptr;
+		}
+
+		arena.allocation = p_allocation;
+		arena.mapped = p_mapped;
+		arena.capacity_bytes = new_capacity;
+		arena.cursor_bytes = 0;
+	}
+
+	const size_t offset = AlignUp(arena.cursor_bytes, alignment);
+	arena.cursor_bytes = offset + bytes;
+	out_gpu_va = arena.allocation->GetResource()->GetGPUVirtualAddress() + static_cast<UINT64>(offset);
+	return static_cast<std::uint8_t*>(arena.mapped) + offset;
+}
+
+void RenderInterface_DX12::Update_PendingForDeletion_BatchAllocations()
+{
+	const uint64_t completed_fence_value = m_p_backbuffer_fence ? m_p_backbuffer_fence->GetCompletedValue() : ~0ull;
+
+	auto& pending = m_pending_for_deletion_batch_allocations;
+	pending.erase(std::remove_if(pending.begin(), pending.end(),
+					  [&](const Rml::Pair<D3D12MA::Allocation*, uint64_t>& entry) {
+						  if (entry.second <= completed_fence_value)
+						  {
+							  if (entry.first)
+							  {
+								  if (ID3D12Resource* p_res = entry.first->GetResource())
+									  p_res->Unmap(0, nullptr);
+								  entry.first->Release();
+							  }
+							  return true;
+						  }
+						  return false;
+					  }),
+		pending.end());
+}
+
+void RenderInterface_DX12::Shutdown_BatchArenas()
+{
+	for (auto& entry : m_pending_for_deletion_batch_allocations)
+	{
+		if (entry.first)
+		{
+			if (ID3D12Resource* p_res = entry.first->GetResource())
+				p_res->Unmap(0, nullptr);
+			entry.first->Release();
+		}
+	}
+	m_pending_for_deletion_batch_allocations.clear();
+
+	auto release_arena = [](BatchUploadBuffer& arena) {
+		if (arena.allocation)
+		{
+			if (ID3D12Resource* p_res = arena.allocation->GetResource())
+				p_res->Unmap(0, nullptr);
+			arena.allocation->Release();
+		}
+		arena = {};
+	};
+
+	for (BatchUploadBuffer& arena : m_batch_vertex_arenas)
+		release_arena(arena);
+	for (BatchUploadBuffer& arena : m_batch_index_arenas)
+		release_arena(arena);
+}
+
+void RenderInterface_DX12::FlushBatches()
+{
+	if (!m_draw_batcher.HasPendingDraws() || !m_p_command_graphics_list)
+		return;
+
+	RMLUI_ZoneScopedN("DirectX 12 - FlushBatches");
+	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "FlushBatches");
+
+	const bool saved_scissor_was_set = m_is_scissor_was_set;
+	const Rml::Rectanglei saved_scissor = m_scissor;
+
+	m_draw_batcher.Flush([this](Rml::Span<const Rml::Vertex> verts, Rml::Span<const uint32_t> inds,
+							 Rml::Span<const Rml::Backend::BatchCommand> cmds, const Rml::Backend::DrawBatcher& batcher) {
+		const size_t vertex_bytes = verts.size() * sizeof(Rml::Vertex);
+		const size_t index_bytes = inds.size() * sizeof(uint32_t);
+
+		D3D12_GPU_VIRTUAL_ADDRESS vb_gpu_va = 0;
+		D3D12_GPU_VIRTUAL_ADDRESS ib_gpu_va = 0;
+		void* p_vb_dst = AllocateBatchUploadSlice(m_batch_vertex_arenas[m_current_back_buffer_index], vertex_bytes, 16, vb_gpu_va);
+		void* p_ib_dst = AllocateBatchUploadSlice(m_batch_index_arenas[m_current_back_buffer_index], index_bytes, 4, ib_gpu_va);
+		if (!p_vb_dst || !p_ib_dst)
+			return;
+
+		std::memcpy(p_vb_dst, verts.data(), vertex_bytes);
+		std::memcpy(p_ib_dst, inds.data(), index_bytes);
+
+		m_p_command_graphics_list->IASetPrimitiveTopology(D3D12_PRIMITIVE_TOPOLOGY::D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+		D3D12_VERTEX_BUFFER_VIEW vb_view = {};
+		vb_view.BufferLocation = vb_gpu_va;
+		vb_view.StrideInBytes = sizeof(Rml::Vertex);
+		vb_view.SizeInBytes = static_cast<UINT>(vertex_bytes);
+		m_p_command_graphics_list->IASetVertexBuffers(0, 1, &vb_view);
+
+		D3D12_INDEX_BUFFER_VIEW ib_view = {};
+		ib_view.BufferLocation = ib_gpu_va;
+		ib_view.Format = DXGI_FORMAT::DXGI_FORMAT_R32_UINT;
+		ib_view.SizeInBytes = static_cast<UINT>(index_bytes);
+		m_p_command_graphics_list->IASetIndexBuffer(&ib_view);
+
+		ProgramId bound_program = ProgramId::None;
+		uint32_t bound_transform_id = UINT32_MAX;
+		Rml::TextureHandle bound_texture = static_cast<Rml::TextureHandle>(-1);
+		bool has_bound_scissor = false;
+		Rml::Rectanglei bound_scissor = Rml::Rectanglei::MakeInvalid();
+		UINT bound_stencil_ref = UINT_MAX;
+
+		for (const Rml::Backend::BatchCommand& cmd : cmds)
+		{
+			D3D12_RECT scissor_rect = {};
+			if (cmd.key.scissor.Valid())
+			{
+				const int x_min = Rml::Math::Clamp(cmd.key.scissor.Left(), 0, m_width);
+				const int y_min = Rml::Math::Clamp(cmd.key.scissor.Top(), 0, m_height);
+				const int x_max = Rml::Math::Clamp(cmd.key.scissor.Right(), x_min, m_width);
+				const int y_max = Rml::Math::Clamp(cmd.key.scissor.Bottom(), y_min, m_height);
+				if (x_max <= x_min || y_max <= y_min)
+					continue;
+				scissor_rect.left = x_min;
+				scissor_rect.top = y_min;
+				scissor_rect.right = x_max;
+				scissor_rect.bottom = y_max;
+			}
+			else
+			{
+				scissor_rect.left = 0;
+				scissor_rect.top = 0;
+				scissor_rect.right = m_width;
+				scissor_rect.bottom = m_height;
+			}
+
+			if (!has_bound_scissor || cmd.key.scissor != bound_scissor)
+			{
+				m_p_command_graphics_list->RSSetScissorRects(1, &scissor_rect);
+				bound_scissor = cmd.key.scissor;
+				has_bound_scissor = true;
+			}
+
+			const ProgramId program_id = static_cast<ProgramId>(cmd.key.pipeline_tag);
+			if (program_id != bound_program)
+			{
+				UseProgram(program_id);
+				bound_program = program_id;
+				bound_transform_id = UINT32_MAX;
+				bound_texture = static_cast<Rml::TextureHandle>(-1);
+			}
+
+			if (static_cast<UINT>(cmd.key.stencil_ref) != bound_stencil_ref)
+			{
+				m_p_command_graphics_list->OMSetStencilRef(static_cast<UINT>(cmd.key.stencil_ref));
+				bound_stencil_ref = static_cast<UINT>(cmd.key.stencil_ref);
+			}
+
+			if (cmd.key.transform_id != bound_transform_id)
+			{
+				ConstantBufferType* p_cb = Get_ConstantBuffer(m_current_back_buffer_index);
+				if (p_cb && p_cb->m_p_gpu_start_memory_for_binding_data)
+				{
+					const Rml::Matrix4f& matrix = batcher.GetTransform(cmd.key.transform_id);
+					const Rml::Vector2f zero_translation(0.f, 0.f);
+					std::uint8_t* p_dst = static_cast<std::uint8_t*>(p_cb->m_p_gpu_start_memory_for_binding_data) + p_cb->m_alloc_info.offset;
+					std::memcpy(p_dst, matrix.data(), sizeof(Rml::Matrix4f));
+					std::memcpy(p_dst + sizeof(Rml::Matrix4f), &zero_translation.x, sizeof(Rml::Vector2f));
+
+					if (auto* p_dx_cb = m_manager_buffer.Get_BufferByIndex(p_cb->m_alloc_info.buffer_index))
+					{
+						if (auto* p_dx_res = p_dx_cb->GetResource())
+						{
+							m_p_command_graphics_list->SetGraphicsRootConstantBufferView(0,
+								p_dx_res->GetGPUVirtualAddress() + p_cb->m_alloc_info.offset);
+						}
+					}
+				}
+				bound_transform_id = cmd.key.transform_id;
+			}
+
+			if (cmd.key.texture != bound_texture)
+			{
+				TextureHandleType* p_handle_texture = reinterpret_cast<TextureHandleType*>(cmd.key.texture);
+				if (p_handle_texture && p_handle_texture->Get_Allocation_DescriptorHeap().offset != OffsetAllocator::Allocation::NO_SPACE)
+				{
+					D3D12_GPU_DESCRIPTOR_HANDLE srv_handle;
+					srv_handle.ptr =
+						m_p_descriptor_heap_shaders->GetGPUDescriptorHandleForHeapStart().ptr + p_handle_texture->Get_Allocation_DescriptorHeap().offset;
+					m_p_command_graphics_list->SetGraphicsRootDescriptorTable(1, srv_handle);
+				}
+				bound_texture = cmd.key.texture;
+			}
+
+			m_p_command_graphics_list->DrawIndexedInstanced(cmd.index_count, 1, cmd.first_index, 0, 0);
+		}
+	});
+
+	// Restore active scissor and stencil reference for any subsequent direct draw calls.
+	D3D12_RECT restore_scissor = {};
+	if (saved_scissor_was_set && saved_scissor.Valid())
+	{
+		restore_scissor.left = Rml::Math::Clamp(saved_scissor.Left(), 0, m_width);
+		restore_scissor.top = Rml::Math::Clamp(saved_scissor.Top(), 0, m_height);
+		restore_scissor.right = Rml::Math::Clamp(saved_scissor.Right(), static_cast<int>(restore_scissor.left), m_width);
+		restore_scissor.bottom = Rml::Math::Clamp(saved_scissor.Bottom(), static_cast<int>(restore_scissor.top), m_height);
+	}
+	else
+	{
+		restore_scissor.left = 0;
+		restore_scissor.top = 0;
+		restore_scissor.right = m_width;
+		restore_scissor.bottom = m_height;
+	}
+	m_p_command_graphics_list->RSSetScissorRects(1, &restore_scissor);
+	m_p_command_graphics_list->OMSetStencilRef(m_is_stencil_enabled ? m_stencil_ref_value : 0);
+
+	RMLUI_DX_MARKER_END(m_p_command_graphics_list);
+}
+
 void RenderInterface_DX12::RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture)
 {
 	RMLUI_ZoneScopedN("DirectX 12 - RenderGeometry");
+
+	GeometryHandleType* p_handle_geometry = reinterpret_cast<GeometryHandleType*>(geometry);
+	RMLUI_ASSERTMSG(p_handle_geometry, "expected valid pointer!");
+	if (!p_handle_geometry)
+		return;
+
+	const Rml::Span<const Rml::Vertex> cpu_vertices = p_handle_geometry->Get_CPUVertices();
+	const Rml::Span<const int> cpu_indices = p_handle_geometry->Get_CPUIndices();
+
+	const bool can_batch = m_batching_enabled && m_white_texture != 0 && m_p_command_graphics_list != nullptr &&
+		texture != TexturePostprocess && texture != TextureEnableWithoutBinding && m_current_clip_operation == -1 &&
+		p_handle_geometry->Get_ConstantBuffer() == nullptr && !cpu_vertices.empty() && !cpu_indices.empty() &&
+		!m_draw_batcher.ExceedsSingleFlushCapacity(cpu_vertices.size(), cpu_indices.size());
+
+	if (!can_batch)
+	{
+		FlushBatches();
+		RenderGeometryDirect(geometry, translation, texture);
+		return;
+	}
+
+	ProgramId program_id = ProgramId::Texture_Stencil_Disabled;
+	if (m_is_stencil_enabled)
+		program_id = m_is_stencil_equal ? ProgramId::Texture_Stencil_Equal : ProgramId::Texture_Stencil_Always;
+
+	Rml::Backend::BatchKey key;
+	key.texture = texture ? texture : m_white_texture;
+	key.scissor = m_is_scissor_was_set ? m_scissor : Rml::Rectanglei::MakeInvalid();
+	key.transform_id = m_draw_batcher.GetCurrentTransformId();
+	key.pipeline_tag = static_cast<uint8_t>(program_id);
+	key.stencil_ref = static_cast<uint8_t>(m_is_stencil_enabled ? m_stencil_ref_value : 0u);
+
+	if (!m_draw_batcher.Submit(cpu_vertices, cpu_indices, translation, key))
+	{
+		FlushBatches();
+		key.transform_id = m_draw_batcher.GetCurrentTransformId();
+		m_draw_batcher.Submit(cpu_vertices, cpu_indices, translation, key);
+	}
+}
+
+void RenderInterface_DX12::RenderGeometryDirect(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture)
+{
+	RMLUI_ZoneScopedN("DirectX 12 - RenderGeometryDirect");
 	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "RenderGeometry");
 
 	GeometryHandleType* p_handle_geometry = reinterpret_cast<GeometryHandleType*>(geometry);
@@ -1695,6 +2040,7 @@ Rml::CompiledGeometryHandle RenderInterface_DX12::CompileGeometry(Rml::Span<cons
 	{
 		m_manager_buffer.Alloc_Vertex(vertices.data(), static_cast<int>(vertices.size()), sizeof(Rml::Vertex), p_handle);
 		m_manager_buffer.Alloc_Index(indices.data(), static_cast<int>(indices.size()), sizeof(int), p_handle);
+		p_handle->Set_CPUData(vertices, indices);
 
 		p_handle->Set_HistoryBackBufferFrameIndex(m_current_back_buffer_index);
 	}
@@ -1737,6 +2083,7 @@ void RenderInterface_DX12::SetScissorRegion(Rml::Rectanglei region)
 void RenderInterface_DX12::EnableClipMask(bool enable)
 {
 	RMLUI_ZoneScopedN("DirectX 12 - EnableClipMask");
+	FlushBatches();
 
 	m_is_stencil_enabled = enable;
 
@@ -1761,6 +2108,7 @@ void RenderInterface_DX12::EnableClipMask(bool enable)
 void RenderInterface_DX12::RenderToClipMask(Rml::ClipMaskOperation mask_operation, Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation)
 {
 	RMLUI_ZoneScopedN("DirectX 12 - RenderToClipMask");
+	FlushBatches();
 	RMLUI_ASSERTMSG(m_is_stencil_enabled, "must be enabled!");
 	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "RenderToClipMask");
 
@@ -1888,6 +2236,8 @@ Rml::TextureHandle RenderInterface_DX12::GenerateTexture(Rml::Span<const Rml::by
 void RenderInterface_DX12::ReleaseTexture(Rml::TextureHandle texture_handle)
 {
 	RMLUI_ZoneScopedN("DirectX 12 - ReleaseTexture");
+	if (m_draw_batcher.ReferencesTexture(texture_handle))
+		FlushBatches();
 	TextureHandleType* p_texture = reinterpret_cast<TextureHandleType*>(texture_handle);
 
 	if (p_texture)
@@ -1906,6 +2256,7 @@ void RenderInterface_DX12::SetTransform(const Rml::Matrix4f* transform)
 	RMLUI_ZoneScopedN("DirectX 12 - SetTransform");
 
 	m_constant_buffer_data_transform = (transform ? m_projection * (*transform) : m_projection);
+	m_draw_batcher.SetTransform(m_constant_buffer_data_transform);
 }
 
 RenderInterface_DX12::RenderLayerStack::RenderLayerStack() :
@@ -2302,6 +2653,7 @@ void RenderInterface_DX12::RenderLayerStack::DestroyFramebuffer(Gfx::Framebuffer
 Rml::LayerHandle RenderInterface_DX12::PushLayer()
 {
 	RMLUI_ZoneScopedN("DirectX 12 - PushLayer");
+	FlushBatches();
 	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "PushLayer");
 
 	const Rml::LayerHandle layer_handle = m_manager_render_layer.PushLayer();
@@ -3579,6 +3931,7 @@ void RenderInterface_DX12::CompositeLayers(Rml::LayerHandle source, Rml::LayerHa
 	Rml::Span<const Rml::CompiledFilterHandle> filters)
 {
 	RMLUI_ZoneScopedN("DirectX 12 - CompositeLayers");
+	FlushBatches();
 
 	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "CompositeLayers");
 
@@ -3659,6 +4012,7 @@ void RenderInterface_DX12::CompositeLayers(Rml::LayerHandle source, Rml::LayerHa
 void RenderInterface_DX12::PopLayer()
 {
 	RMLUI_ZoneScopedN("DirectX 12 - PopLayer");
+	FlushBatches();
 	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "PopLayer");
 	if (m_p_command_graphics_list && m_manager_render_layer.GetTopLayerHandle() > 0)
 	{
@@ -3673,6 +4027,7 @@ void RenderInterface_DX12::PopLayer()
 Rml::TextureHandle RenderInterface_DX12::SaveLayerAsTexture()
 {
 	RMLUI_ZoneScopedN("DirectX 12 - SaveLayerAsTexture");
+	FlushBatches();
 	RMLUI_ASSERT(m_scissor.Valid());
 
 	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "SaveLayerAsTexture");
@@ -3830,6 +4185,7 @@ Rml::TextureHandle RenderInterface_DX12::SaveLayerAsTexture()
 Rml::CompiledFilterHandle RenderInterface_DX12::SaveLayerAsMaskImage()
 {
 	RMLUI_ZoneScopedN("DirectX 12 - SaveLayerAsMaskImage");
+	FlushBatches();
 
 	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "SaveLayerAsMaskImage");
 
@@ -4076,6 +4432,7 @@ void RenderInterface_DX12::RenderShader(Rml::CompiledShaderHandle shader_handle,
 	Rml::Vector2f translation, Rml::TextureHandle texture)
 {
 	RMLUI_ZoneScopedN("DirectX 12 - RenderShader");
+	FlushBatches();
 	RMLUI_ASSERT(shader_handle && geometry_handle);
 	RMLUI_DX_MARKER_BEGIN(m_p_command_graphics_list, "RenderShader");
 

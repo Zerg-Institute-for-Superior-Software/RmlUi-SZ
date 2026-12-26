@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RmlUi_Renderer_Batcher.h"
 #include <RmlUi/Core/RenderInterface.h>
 #include <deque>
 
@@ -164,6 +165,15 @@ public:
 
 		ConstantBufferType* Get_ConstantBuffer() const { return m_p_constant_buffer_override; }
 
+		void Set_CPUData(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices)
+		{
+			m_cpu_vertices.assign(vertices.begin(), vertices.end());
+			m_cpu_indices.assign(indices.begin(), indices.end());
+		}
+
+		Rml::Span<const Rml::Vertex> Get_CPUVertices() const noexcept { return m_cpu_vertices; }
+		Rml::Span<const int> Get_CPUIndices() const noexcept { return m_cpu_indices; }
+
 	private:
 		int m_num_vertices = {};
 		int m_num_indices = {};
@@ -173,6 +183,8 @@ public:
 		size_t m_one_element_index_size = {};
 		GraphicsAllocationInfo m_info_vertex;
 		GraphicsAllocationInfo m_info_index;
+		Rml::Vector<Rml::Vertex> m_cpu_vertices;
+		Rml::Vector<int> m_cpu_indices;
 	};
 
 	class UploadResourceManager {
@@ -559,7 +571,31 @@ public:
 	// Can be passed to RenderGeometry() to leave the bound texture and used program unchanged.
 	static constexpr Rml::TextureHandle TexturePostprocess = Rml::TextureHandle(-2);
 
+	void SetBatchingEnabled(bool enable);
+	bool IsBatchingEnabled() const { return m_batching_enabled; }
+	const Rml::Backend::BatchStats& GetLastFrameBatchStats() const { return m_draw_batcher.GetLastFrameStats(); }
+
 private:
+	struct BatchUploadBuffer {
+		VkBuffer buffer = nullptr;
+		VmaAllocation allocation = nullptr;
+		void* mapped = nullptr;
+		size_t capacity_bytes = 0;
+		size_t cursor_bytes = 0;
+	};
+
+	struct PendingBatchBufferDeletion {
+		VkBuffer buffer = nullptr;
+		VmaAllocation allocation = nullptr;
+		uint64_t frame_stamp = 0;
+	};
+
+	void FlushBatches();
+	void RenderGeometryDirect(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation, Rml::TextureHandle texture);
+	void* AllocateBatchUploadSlice(BatchUploadBuffer& arena, VkBufferUsageFlags usage, size_t bytes, size_t alignment, VkBuffer& out_buffer,
+		VkDeviceSize& out_offset);
+	void Update_PendingForDeletion_BatchBuffers(bool force_all) noexcept;
+	void Shutdown_BatchArenas() noexcept;
 	Rml::TextureHandle CreateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions, const Rml::String& name);
 
 	void Initialize_Instance(Rml::Vector<const char*> required_extensions) noexcept;
@@ -835,4 +871,11 @@ private:
 	BufferMemoryManager m_manager_buffer;
 	TextureMemoryManager m_manager_texture;
 	RenderLayerStack m_manager_render_layer;
+
+	bool m_batching_enabled = true;
+	Rml::TextureHandle m_white_texture = {};
+	Rml::Backend::DrawBatcher m_draw_batcher;
+	Rml::Array<BatchUploadBuffer, kSwapchainBackBufferCount> m_batch_vertex_arenas = {};
+	Rml::Array<BatchUploadBuffer, kSwapchainBackBufferCount> m_batch_index_arenas = {};
+	Rml::Vector<PendingBatchBufferDeletion> m_pending_for_deletion_batch_buffers;
 };

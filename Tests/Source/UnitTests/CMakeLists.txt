@@ -11,6 +11,7 @@ add_executable(${TARGET_NAME}
 	DataModel.cpp
 	Debugger.cpp
 	Decorator.cpp
+	DrawBatcher.cpp
 	Element.cpp
 	ElementBackgroundBorder.cpp
 	ElementDocument.cpp
@@ -47,6 +48,8 @@ add_executable(${TARGET_NAME}
 )
 
 set_common_target_options(${TARGET_NAME})
+
+target_include_directories(${TARGET_NAME} PRIVATE "${PROJECT_SOURCE_DIR}/Backends")
 
 target_link_libraries(${TARGET_NAME} PRIVATE
 	rmlui_tests_common

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RmlUi_Renderer_Batcher.h"
 #include <RmlUi/Core/RenderInterface.h>
 #include <RmlUi/Core/Types.h>
 #include <bitset>
@@ -76,7 +77,13 @@ public:
 	const Rml::Matrix4f& GetTransform() const;
 	void ResetProgram();
 
+	void SetBatchingEnabled(bool enable);
+	bool IsBatchingEnabled() const { return batching_enabled; }
+	const Rml::Backend::BatchStats& GetLastFrameBatchStats() const { return draw_batcher.GetLastFrameStats(); }
+
 private:
+	void FlushBatches();
+	void RenderGeometryDirect(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation, Rml::TextureHandle texture);
 	void UseProgram(ProgramId program_id);
 	int GetUniformLocation(UniformId uniform_id) const;
 	void SubmitTransformUniform(Rml::Vector2f translation);
@@ -100,6 +107,16 @@ private:
 	ProgramId active_program = {};
 	Rml::Rectanglei scissor_state;
 	bool clip_mask_enabled = false;
+	bool batching_enabled = true;
+	bool in_clip_mask_render = false;
+	int stencil_ref_value = 1;
+	unsigned int white_texture = 0;
+	unsigned int batch_vao = 0;
+	unsigned int batch_vbo = 0;
+	unsigned int batch_ibo = 0;
+	size_t batch_vbo_capacity = 0;
+	size_t batch_ibo_capacity = 0;
+	Rml::Backend::DrawBatcher draw_batcher;
 
 	int viewport_width = 0;
 	int viewport_height = 0;

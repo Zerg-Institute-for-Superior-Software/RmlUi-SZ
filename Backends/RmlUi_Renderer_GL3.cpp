@@ -444,11 +444,46 @@ struct ProgramData {
 };
 
 struct CompiledGeometryData {
-	GLuint vao;
-	GLuint vbo;
-	GLuint ibo;
-	GLsizei draw_count;
+	GLuint vao = 0;
+	GLuint vbo = 0;
+	GLuint ibo = 0;
+	GLsizei draw_count = 0;
+	Rml::Vector<Rml::Vertex> vertices;
+	Rml::Vector<int> indices;
 };
+
+static void EnsureGeometryBuffers(CompiledGeometryData& geometry)
+{
+	if (geometry.vao != 0 || geometry.indices.empty())
+		return;
+
+	constexpr GLenum draw_usage = GL_STATIC_DRAW;
+	glGenVertexArrays(1, &geometry.vao);
+	glGenBuffers(1, &geometry.vbo);
+	glGenBuffers(1, &geometry.ibo);
+	glBindVertexArray(geometry.vao);
+
+	glBindBuffer(GL_ARRAY_BUFFER, geometry.vbo);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(Rml::Vertex) * geometry.vertices.size(), (const void*)geometry.vertices.data(), draw_usage);
+
+	glEnableVertexAttribArray((GLuint)VertexAttribute::Position);
+	glVertexAttribPointer((GLuint)VertexAttribute::Position, 2, GL_FLOAT, GL_FALSE, sizeof(Rml::Vertex),
+		(const GLvoid*)(offsetof(Rml::Vertex, position)));
+
+	glEnableVertexAttribArray((GLuint)VertexAttribute::Color0);
+	glVertexAttribPointer((GLuint)VertexAttribute::Color0, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Rml::Vertex),
+		(const GLvoid*)(offsetof(Rml::Vertex, colour)));
+
+	glEnableVertexAttribArray((GLuint)VertexAttribute::TexCoord0);
+	glVertexAttribPointer((GLuint)VertexAttribute::TexCoord0, 2, GL_FLOAT, GL_FALSE, sizeof(Rml::Vertex),
+		(const GLvoid*)(offsetof(Rml::Vertex, tex_coord)));
+
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, geometry.ibo);
+	glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(int) * geometry.indices.size(), (const void*)geometry.indices.data(), draw_usage);
+
+	glBindVertexArray(0);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
 
 struct FramebufferData {
 	int width, height;
@@ -784,6 +819,28 @@ RenderInterface_GL3::RenderInterface_GL3()
 		Rml::Mesh mesh;
 		Rml::MeshUtilities::GenerateQuad(mesh, Rml::Vector2f(-1), Rml::Vector2f(2), {});
 		fullscreen_quad_geometry = RenderInterface_GL3::CompileGeometry(mesh.vertices, mesh.indices);
+
+		// 1x1 opaque white texture unifies untextured color draws onto ProgramId::Texture for uninterrupted batching.
+		constexpr Rml::byte white_pixel[4] = {255, 255, 255, 255};
+		white_texture = Gfx::CreateTexture({white_pixel, 4}, {1, 1});
+
+		glGenVertexArrays(1, &batch_vao);
+		glGenBuffers(1, &batch_vbo);
+		glGenBuffers(1, &batch_ibo);
+		glBindVertexArray(batch_vao);
+		glBindBuffer(GL_ARRAY_BUFFER, batch_vbo);
+		glEnableVertexAttribArray((GLuint)Gfx::VertexAttribute::Position);
+		glVertexAttribPointer((GLuint)Gfx::VertexAttribute::Position, 2, GL_FLOAT, GL_FALSE, sizeof(Rml::Vertex),
+			(const GLvoid*)(offsetof(Rml::Vertex, position)));
+		glEnableVertexAttribArray((GLuint)Gfx::VertexAttribute::Color0);
+		glVertexAttribPointer((GLuint)Gfx::VertexAttribute::Color0, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Rml::Vertex),
+			(const GLvoid*)(offsetof(Rml::Vertex, colour)));
+		glEnableVertexAttribArray((GLuint)Gfx::VertexAttribute::TexCoord0);
+		glVertexAttribPointer((GLuint)Gfx::VertexAttribute::TexCoord0, 2, GL_FLOAT, GL_FALSE, sizeof(Rml::Vertex),
+			(const GLvoid*)(offsetof(Rml::Vertex, tex_coord)));
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, batch_ibo);
+		glBindVertexArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
 }
 
@@ -793,6 +850,31 @@ RenderInterface_GL3::~RenderInterface_GL3()
 	{
 		RenderInterface_GL3::ReleaseGeometry(fullscreen_quad_geometry);
 		fullscreen_quad_geometry = {};
+	}
+
+	if (white_texture)
+	{
+		GLuint tex = static_cast<GLuint>(white_texture);
+		glDeleteTextures(1, &tex);
+		white_texture = 0;
+	}
+	if (batch_vao)
+	{
+		GLuint vao = static_cast<GLuint>(batch_vao);
+		glDeleteVertexArrays(1, &vao);
+		batch_vao = 0;
+	}
+	if (batch_vbo)
+	{
+		GLuint vbo = static_cast<GLuint>(batch_vbo);
+		glDeleteBuffers(1, &vbo);
+		batch_vbo = 0;
+	}
+	if (batch_ibo)
+	{
+		GLuint ibo = static_cast<GLuint>(batch_ibo);
+		glDeleteBuffers(1, &ibo);
+		batch_ibo = 0;
 	}
 
 	if (program_data)
@@ -883,6 +965,9 @@ void RenderInterface_GL3::BeginFrame()
 
 	glDisable(GL_DEPTH_TEST);
 
+	draw_batcher.BeginFrame();
+	in_clip_mask_render = false;
+	stencil_ref_value = 1;
 	SetTransform(nullptr);
 
 	render_layers.BeginFrame(viewport_width, viewport_height);
@@ -899,6 +984,9 @@ void RenderInterface_GL3::BeginFrame()
 
 void RenderInterface_GL3::EndFrame()
 {
+	FlushBatches();
+	draw_batcher.EndFrameStats();
+
 	const Gfx::FramebufferData& fb_active = render_layers.GetTopLayer();
 	const Gfx::FramebufferData& fb_postprocess = render_layers.GetPostprocessPrimary();
 
@@ -977,58 +1065,122 @@ void RenderInterface_GL3::EndFrame()
 
 void RenderInterface_GL3::Clear()
 {
+	FlushBatches();
 	glClearColor(0, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT);
 }
 
-Rml::CompiledGeometryHandle RenderInterface_GL3::CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices)
+void RenderInterface_GL3::SetBatchingEnabled(bool enable)
 {
-	constexpr GLenum draw_usage = GL_STATIC_DRAW;
-
-	GLuint vao = 0;
-	GLuint vbo = 0;
-	GLuint ibo = 0;
-
-	glGenVertexArrays(1, &vao);
-	glGenBuffers(1, &vbo);
-	glGenBuffers(1, &ibo);
-	glBindVertexArray(vao);
-
-	glBindBuffer(GL_ARRAY_BUFFER, vbo);
-	glBufferData(GL_ARRAY_BUFFER, sizeof(Rml::Vertex) * vertices.size(), (const void*)vertices.data(), draw_usage);
-
-	glEnableVertexAttribArray((GLuint)Gfx::VertexAttribute::Position);
-	glVertexAttribPointer((GLuint)Gfx::VertexAttribute::Position, 2, GL_FLOAT, GL_FALSE, sizeof(Rml::Vertex),
-		(const GLvoid*)(offsetof(Rml::Vertex, position)));
-
-	glEnableVertexAttribArray((GLuint)Gfx::VertexAttribute::Color0);
-	glVertexAttribPointer((GLuint)Gfx::VertexAttribute::Color0, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Rml::Vertex),
-		(const GLvoid*)(offsetof(Rml::Vertex, colour)));
-
-	glEnableVertexAttribArray((GLuint)Gfx::VertexAttribute::TexCoord0);
-	glVertexAttribPointer((GLuint)Gfx::VertexAttribute::TexCoord0, 2, GL_FLOAT, GL_FALSE, sizeof(Rml::Vertex),
-		(const GLvoid*)(offsetof(Rml::Vertex, tex_coord)));
-
-	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
-	glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(int) * indices.size(), (const void*)indices.data(), draw_usage);
-
-	glBindVertexArray(0);
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-	Gfx::CheckGLError("CompileGeometry");
-
-	Gfx::CompiledGeometryData* geometry = new Gfx::CompiledGeometryData;
-	geometry->vao = vao;
-	geometry->vbo = vbo;
-	geometry->ibo = ibo;
-	geometry->draw_count = (GLsizei)indices.size();
-
-	return (Rml::CompiledGeometryHandle)geometry;
+	if (batching_enabled != enable)
+	{
+		FlushBatches();
+		batching_enabled = enable;
+	}
 }
 
-void RenderInterface_GL3::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation, Rml::TextureHandle texture)
+void RenderInterface_GL3::FlushBatches()
 {
-	Gfx::CompiledGeometryData* geometry = (Gfx::CompiledGeometryData*)handle;
+	if (!draw_batcher.HasPendingDraws())
+		return;
+
+	const Rml::Rectanglei saved_scissor = scissor_state;
+	const Rml::Matrix4f saved_transform = transform;
+
+	draw_batcher.Flush([&](Rml::Span<const Rml::Vertex> verts, Rml::Span<const uint32_t> inds,
+						   Rml::Span<const Rml::Backend::BatchCommand> cmds, const Rml::Backend::DrawBatcher& batcher) {
+		const size_t vertex_bytes = verts.size() * sizeof(Rml::Vertex);
+		const size_t index_bytes = inds.size() * sizeof(uint32_t);
+
+		glBindVertexArray(static_cast<GLuint>(batch_vao));
+
+		// Orphan streaming VBO/IBO to avoid implicit driver synchronization stalls across flushes.
+		glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(batch_vbo));
+		if (vertex_bytes > batch_vbo_capacity)
+		{
+			batch_vbo_capacity = Rml::Math::Max(vertex_bytes, batch_vbo_capacity * 2);
+			glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(batch_vbo_capacity), nullptr, GL_STREAM_DRAW);
+		}
+		else
+		{
+			glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(batch_vbo_capacity), nullptr, GL_STREAM_DRAW);
+		}
+		glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(vertex_bytes), verts.data());
+
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLuint>(batch_ibo));
+		if (index_bytes > batch_ibo_capacity)
+		{
+			batch_ibo_capacity = Rml::Math::Max(index_bytes, batch_ibo_capacity * 2);
+			glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(batch_ibo_capacity), nullptr, GL_STREAM_DRAW);
+		}
+		else
+		{
+			glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(batch_ibo_capacity), nullptr, GL_STREAM_DRAW);
+		}
+		glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(index_bytes), inds.data());
+
+		UseProgram(ProgramId::Texture);
+		const Rml::Vector2f zero_translation(0.f, 0.f);
+		glUniform2fv(GetUniformLocation(UniformId::Translate), 1, &zero_translation.x);
+
+		const GLint transform_location = GetUniformLocation(UniformId::Transform);
+		uint32_t bound_transform_id = UINT32_MAX;
+		Rml::TextureHandle bound_texture = static_cast<Rml::TextureHandle>(-1);
+
+		for (const Rml::Backend::BatchCommand& cmd : cmds)
+		{
+			if (cmd.key.scissor != scissor_state)
+				SetScissor(cmd.key.scissor);
+
+			if (cmd.key.transform_id != bound_transform_id)
+			{
+				const Rml::Matrix4f& m = batcher.GetTransform(cmd.key.transform_id);
+				glUniformMatrix4fv(transform_location, 1, GL_FALSE, m.data());
+				bound_transform_id = cmd.key.transform_id;
+			}
+
+			if (cmd.key.texture != bound_texture)
+			{
+				glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(cmd.key.texture));
+				bound_texture = cmd.key.texture;
+			}
+
+			glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(cmd.index_count), GL_UNSIGNED_INT,
+				reinterpret_cast<const GLvoid*>(static_cast<uintptr_t>(cmd.first_index) * sizeof(uint32_t)));
+		}
+
+		glBindVertexArray(0);
+		glBindTexture(GL_TEXTURE_2D, 0);
+	});
+
+	if (scissor_state != saved_scissor)
+		SetScissor(saved_scissor);
+
+	transform = saved_transform;
+	program_transform_dirty.set();
+	Gfx::CheckGLError("FlushBatches");
+}
+
+Rml::CompiledGeometryHandle RenderInterface_GL3::CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices)
+{
+	Gfx::CompiledGeometryData* geometry = new Gfx::CompiledGeometryData;
+	geometry->draw_count = static_cast<GLsizei>(indices.size());
+	geometry->vertices.assign(vertices.begin(), vertices.end());
+	geometry->indices.assign(indices.begin(), indices.end());
+
+	if (!batching_enabled)
+		Gfx::EnsureGeometryBuffers(*geometry);
+
+	Gfx::CheckGLError("CompileGeometry");
+	return reinterpret_cast<Rml::CompiledGeometryHandle>(geometry);
+}
+
+void RenderInterface_GL3::RenderGeometryDirect(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation, Rml::TextureHandle texture)
+{
+	Gfx::CompiledGeometryData* geometry = reinterpret_cast<Gfx::CompiledGeometryData*>(handle);
+	Gfx::EnsureGeometryBuffers(*geometry);
+	if (geometry->vao == 0)
+		return;
 
 	if (texture == TexturePostprocess)
 	{
@@ -1057,13 +1209,48 @@ void RenderInterface_GL3::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml
 	Gfx::CheckGLError("RenderCompiledGeometry");
 }
 
+void RenderInterface_GL3::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation, Rml::TextureHandle texture)
+{
+	Gfx::CompiledGeometryData* geometry = reinterpret_cast<Gfx::CompiledGeometryData*>(handle);
+	if (!geometry || geometry->indices.empty())
+		return;
+
+	const bool can_batch = batching_enabled && white_texture != 0 && batch_vao != 0 && texture != TexturePostprocess &&
+		texture != TextureEnableWithoutBinding && !in_clip_mask_render &&
+		!draw_batcher.ExceedsSingleFlushCapacity(geometry->vertices.size(), geometry->indices.size());
+
+	if (!can_batch)
+	{
+		FlushBatches();
+		RenderGeometryDirect(handle, translation, texture);
+		return;
+	}
+
+	Rml::Backend::BatchKey key;
+	key.texture = texture ? texture : static_cast<Rml::TextureHandle>(white_texture);
+	key.scissor = scissor_state;
+	key.transform_id = draw_batcher.GetCurrentTransformId();
+	key.pipeline_tag = clip_mask_enabled ? 2 : 1;
+	key.stencil_ref = static_cast<uint8_t>(clip_mask_enabled ? stencil_ref_value : 0);
+
+	if (!draw_batcher.Submit(geometry->vertices, geometry->indices, translation, key))
+	{
+		FlushBatches();
+		key.transform_id = draw_batcher.GetCurrentTransformId();
+		draw_batcher.Submit(geometry->vertices, geometry->indices, translation, key);
+	}
+}
+
 void RenderInterface_GL3::ReleaseGeometry(Rml::CompiledGeometryHandle handle)
 {
-	Gfx::CompiledGeometryData* geometry = (Gfx::CompiledGeometryData*)handle;
+	Gfx::CompiledGeometryData* geometry = reinterpret_cast<Gfx::CompiledGeometryData*>(handle);
 
-	glDeleteVertexArrays(1, &geometry->vao);
-	glDeleteBuffers(1, &geometry->vbo);
-	glDeleteBuffers(1, &geometry->ibo);
+	if (geometry->vao)
+		glDeleteVertexArrays(1, &geometry->vao);
+	if (geometry->vbo)
+		glDeleteBuffers(1, &geometry->vbo);
+	if (geometry->ibo)
+		glDeleteBuffers(1, &geometry->ibo);
 
 	delete geometry;
 }
@@ -1120,6 +1307,7 @@ void RenderInterface_GL3::SetScissorRegion(Rml::Rectanglei region)
 
 void RenderInterface_GL3::EnableClipMask(bool enable)
 {
+	FlushBatches();
 	clip_mask_enabled = enable;
 	if (enable)
 		glEnable(GL_STENCIL_TEST);
@@ -1129,6 +1317,7 @@ void RenderInterface_GL3::EnableClipMask(bool enable)
 
 void RenderInterface_GL3::RenderToClipMask(Rml::ClipMaskOperation operation, Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation)
 {
+	FlushBatches();
 	RMLUI_ASSERT(glIsEnabled(GL_STENCIL_TEST));
 	using Rml::ClipMaskOperation;
 
@@ -1164,13 +1353,16 @@ void RenderInterface_GL3::RenderToClipMask(Rml::ClipMaskOperation operation, Rml
 	glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 	glStencilFunc(GL_ALWAYS, stencil_write_value, GLuint(-1));
 
+	in_clip_mask_render = true;
 	RenderGeometry(geometry, translation, {});
+	in_clip_mask_render = false;
 
 	// Restore state
 	// @performance Cache state so we don't toggle it unnecessarily.
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
 	glStencilFunc(GL_EQUAL, stencil_test_value, GLuint(-1));
+	stencil_ref_value = static_cast<int>(stencil_test_value);
 }
 
 Rml::TextureHandle RenderInterface_GL3::LoadTexture(Rml::Vector2i& texture_dimensions, const Rml::String& source)
@@ -1401,6 +1593,8 @@ void RenderInterface_GL3::RenderBlur(float sigma, const Gfx::FramebufferData& so
 
 void RenderInterface_GL3::ReleaseTexture(Rml::TextureHandle texture_handle)
 {
+	if (draw_batcher.ReferencesTexture(texture_handle))
+		FlushBatches();
 	glDeleteTextures(1, (GLuint*)&texture_handle);
 }
 
@@ -1408,6 +1602,7 @@ void RenderInterface_GL3::SetTransform(const Rml::Matrix4f* new_transform)
 {
 	transform = (new_transform ? (projection * (*new_transform)) : projection);
 	program_transform_dirty.set();
+	draw_batcher.SetTransform(transform);
 }
 
 enum class FilterType { Invalid = 0, Passthrough, Blur, DropShadow, ColorMatrix, MaskImage };
@@ -1629,10 +1824,14 @@ Rml::CompiledShaderHandle RenderInterface_GL3::CompileShader(const Rml::String& 
 void RenderInterface_GL3::RenderShader(Rml::CompiledShaderHandle shader_handle, Rml::CompiledGeometryHandle geometry_handle,
 	Rml::Vector2f translation, Rml::TextureHandle /*texture*/)
 {
+	FlushBatches();
 	RMLUI_ASSERT(shader_handle && geometry_handle);
 	const CompiledShader& shader = *reinterpret_cast<CompiledShader*>(shader_handle);
 	const CompiledShaderType type = shader.type;
-	const Gfx::CompiledGeometryData& geometry = *reinterpret_cast<Gfx::CompiledGeometryData*>(geometry_handle);
+	Gfx::CompiledGeometryData& geometry = *reinterpret_cast<Gfx::CompiledGeometryData*>(geometry_handle);
+	Gfx::EnsureGeometryBuffers(geometry);
+	if (geometry.vao == 0)
+		return;
 
 	switch (type)
 	{
@@ -1838,6 +2037,7 @@ void RenderInterface_GL3::RenderFilters(Rml::Span<const Rml::CompiledFilterHandl
 
 Rml::LayerHandle RenderInterface_GL3::PushLayer()
 {
+	FlushBatches();
 	const Rml::LayerHandle layer_handle = render_layers.PushLayer();
 
 	glBindFramebuffer(GL_FRAMEBUFFER, render_layers.GetLayer(layer_handle).framebuffer);
@@ -1851,6 +2051,8 @@ void RenderInterface_GL3::CompositeLayers(Rml::LayerHandle source_handle, Rml::L
 	Rml::Span<const Rml::CompiledFilterHandle> filters)
 {
 	using Rml::BlendMode;
+
+	FlushBatches();
 
 	if (scissor_state.Valid() && (scissor_state.Width() <= 0 || scissor_state.Height() <= 0))
 		return;
@@ -1912,6 +2114,7 @@ void RenderInterface_GL3::CompositeLayers(Rml::LayerHandle source_handle, Rml::L
 
 void RenderInterface_GL3::PopLayer()
 {
+	FlushBatches();
 #if defined(RMLUI_PLATFORM_EMSCRIPTEN) || defined(__ANDROID__)
 	// Inform tiled GPUs (GLES 3 / WebGL 2) that the popped transient offscreen layer does not need to be written back to RAM.
 	if (render_layers.GetTopLayerHandle() > 0)
@@ -1927,6 +2130,7 @@ void RenderInterface_GL3::PopLayer()
 
 Rml::TextureHandle RenderInterface_GL3::SaveLayerAsTexture()
 {
+	FlushBatches();
 	RMLUI_ASSERT(scissor_state.Valid());
 	const Rml::Rectanglei bounds = scissor_state;
 
@@ -1970,6 +2174,7 @@ Rml::TextureHandle RenderInterface_GL3::SaveLayerAsTexture()
 
 Rml::CompiledFilterHandle RenderInterface_GL3::SaveLayerAsMaskImage()
 {
+	FlushBatches();
 	BlitLayerToPostprocessPrimary(render_layers.GetTopLayerHandle());
 
 	const Gfx::FramebufferData& source = render_layers.GetPostprocessPrimary();

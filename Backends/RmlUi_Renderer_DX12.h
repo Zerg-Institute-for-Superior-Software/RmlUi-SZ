@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RmlUi_Renderer_Batcher.h"
 #include <RmlUi/Core/RenderInterface.h>
 #include <deque>
 
@@ -203,6 +204,15 @@ public:
 			return m_constant_buffer_root_parameter_indices;
 		}
 
+		void Set_CPUData(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices)
+		{
+			m_cpu_vertices.assign(vertices.begin(), vertices.end());
+			m_cpu_indices.assign(indices.begin(), indices.end());
+		}
+
+		Rml::Span<const Rml::Vertex> Get_CPUVertices() const noexcept { return m_cpu_vertices; }
+		Rml::Span<const int> Get_CPUIndices() const noexcept { return m_cpu_indices; }
+
 	private:
 		int m_num_vertices = {};
 		int m_num_indices = {};
@@ -218,6 +228,8 @@ public:
 		GraphicsAllocationInfo m_info_vertex;
 		GraphicsAllocationInfo m_info_index;
 		OffsetAllocator::Allocation m_allocation_descriptor_heap;
+		Rml::Vector<Rml::Vertex> m_cpu_vertices;
+		Rml::Vector<int> m_cpu_indices;
 	};
 
 	class BufferMemoryManager : Rml::NonCopyMoveable {
@@ -509,7 +521,23 @@ public:
 
 	bool CaptureScreen(int& width, int& height, int& num_components, Rml::UniquePtr<Rml::byte[]>& data);
 
+	void SetBatchingEnabled(bool enable);
+	bool IsBatchingEnabled() const { return m_batching_enabled; }
+	const Rml::Backend::BatchStats& GetLastFrameBatchStats() const { return m_draw_batcher.GetLastFrameStats(); }
+
 private:
+	struct BatchUploadBuffer {
+		D3D12MA::Allocation* allocation = nullptr;
+		void* mapped = nullptr;
+		size_t capacity_bytes = 0;
+		size_t cursor_bytes = 0;
+	};
+
+	void FlushBatches();
+	void RenderGeometryDirect(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture);
+	void* AllocateBatchUploadSlice(BatchUploadBuffer& arena, size_t bytes, size_t alignment, D3D12_GPU_VIRTUAL_ADDRESS& out_gpu_va);
+	void Update_PendingForDeletion_BatchAllocations();
+	void Shutdown_BatchArenas();
 	void Initialize_Device() noexcept;
 	void Initialize_Adapter() noexcept;
 	void Initialize_DebugLayer() noexcept;
@@ -694,6 +722,13 @@ private:
 	Rml::Matrix4f m_constant_buffer_data_projection;
 	Rml::Matrix4f m_projection;
 	RenderLayerStack m_manager_render_layer;
+
+	bool m_batching_enabled = true;
+	Rml::TextureHandle m_white_texture = {};
+	Rml::Backend::DrawBatcher m_draw_batcher;
+	Rml::Array<BatchUploadBuffer, RMLUI_RENDER_BACKEND_FIELD_SWAPCHAIN_BACKBUFFER_COUNT> m_batch_vertex_arenas = {};
+	Rml::Array<BatchUploadBuffer, RMLUI_RENDER_BACKEND_FIELD_SWAPCHAIN_BACKBUFFER_COUNT> m_batch_index_arenas = {};
+	Rml::Vector<Rml::Pair<D3D12MA::Allocation*, uint64_t>> m_pending_for_deletion_batch_allocations;
 };
 
 namespace Backend {

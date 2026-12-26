@@ -848,6 +848,9 @@ void RenderInterface_VK::Initialize_Resources(const VkPhysicalDeviceProperties& 
 	Rml::MeshUtilities::GenerateQuad(mesh, Rml::Vector2f(-1.f), Rml::Vector2f(2.f), {});
 
 	m_precompiled_fullscreen_quad_geometry = RenderInterface_VK::CompileGeometry(mesh.vertices, mesh.indices);
+
+	constexpr Rml::byte white_pixel[4] = {255, 255, 255, 255};
+	m_white_texture = CreateTexture({white_pixel, 4}, {1, 1}, "batch-white-1x1");
 }
 
 void RenderInterface_VK::Initialize_Allocator() noexcept
@@ -929,6 +932,14 @@ void RenderInterface_VK::Destroy_Resources() noexcept
 		Free_Geometry(reinterpret_cast<GeometryHandleType*>(m_precompiled_fullscreen_quad_geometry));
 		m_precompiled_fullscreen_quad_geometry = {};
 	}
+
+	if (m_white_texture)
+	{
+		Free_Texture(reinterpret_cast<TextureHandleType*>(m_white_texture));
+		m_white_texture = {};
+	}
+
+	Shutdown_BatchArenas();
 
 	// free the preallocated per-slot constant buffer rings (the DX12 renderer's Destroy_Resource_For_Shaders)
 	for (auto& deque_cbs : m_constantbuffers)
@@ -3175,11 +3186,16 @@ void RenderInterface_VK::BeginFrame()
 	// GPU anymore
 	Update_PendingForDeletion_Geometries();
 	Update_PendingForDeletion_Textures();
+	Update_PendingForDeletion_BatchBuffers(false);
 	m_manager_buffer.Update_PendingForDeletion_Buffers(m_frame_counter);
 	Update_PendingForDeletion_DescriptorSets(m_p_device, &m_manager_descriptors, m_frame_counter, false);
 
 	m_command_buffer_ring.OnBeginFrame();
-	m_constant_buffer_count_per_frame[m_command_buffer_ring.Get_ActiveFrameIndex()] = 0;
+	const uint32_t active_frame_index = m_command_buffer_ring.Get_ActiveFrameIndex();
+	m_constant_buffer_count_per_frame[active_frame_index] = 0;
+	m_batch_vertex_arenas[active_frame_index].cursor_bytes = 0;
+	m_batch_index_arenas[active_frame_index].cursor_bytes = 0;
+	m_draw_batcher.BeginFrame();
 
 	m_p_current_command_buffer = m_command_buffer_ring.GetCommandBufferForActiveFrame(CommandBufferName::Primary);
 
@@ -3220,6 +3236,9 @@ void RenderInterface_VK::EndFrame()
 
 	if (m_p_current_command_buffer == nullptr)
 		return;
+
+	FlushBatches();
+	m_draw_batcher.EndFrameStats();
 
 	EndActiveRenderPass();
 
@@ -3327,6 +3346,7 @@ void RenderInterface_VK::EndFrame()
 void RenderInterface_VK::Clear()
 {
 	RMLUI_ZoneScopedN("Vulkan - Clear");
+	FlushBatches();
 	RMLUI_ASSERT(m_p_current_command_buffer);
 	RMLUI_ASSERTMSG(m_p_active_render_pass, "a render pass must be active (BeginFrame binds the top layer)");
 
@@ -3545,6 +3565,7 @@ void RenderInterface_VK::SetTransform(const Rml::Matrix4f* transform)
 
 	m_is_transform_enabled = !!(transform);
 	m_constant_buffer_data_transform = (transform ? m_projection * (*transform) : m_projection);
+	m_draw_batcher.SetTransform(m_constant_buffer_data_transform);
 }
 
 void RenderInterface_VK::SubmitTransformUniform(ConstantBufferType& constant_buffer, const Rml::Vector2f& translation)
@@ -3622,6 +3643,7 @@ Rml::CompiledGeometryHandle RenderInterface_VK::CompileGeometry(Rml::Span<const 
 	{
 		m_manager_buffer.Alloc_Vertex(vertices.data(), static_cast<int>(vertices.size()), sizeof(Rml::Vertex), p_handle);
 		m_manager_buffer.Alloc_Index(indices.data(), static_cast<int>(indices.size()), sizeof(int), p_handle);
+		p_handle->Set_CPUData(vertices, indices);
 
 		p_handle->Set_HistoryBackBufferFrameIndex(static_cast<int>(m_command_buffer_ring.Get_ActiveFrameIndex()));
 	}
@@ -3629,9 +3651,289 @@ Rml::CompiledGeometryHandle RenderInterface_VK::CompileGeometry(Rml::Span<const 
 	return reinterpret_cast<Rml::CompiledGeometryHandle>(p_handle);
 }
 
+void RenderInterface_VK::SetBatchingEnabled(bool enable)
+{
+	if (m_batching_enabled == enable)
+		return;
+	FlushBatches();
+	m_batching_enabled = enable;
+}
+
+void* RenderInterface_VK::AllocateBatchUploadSlice(BatchUploadBuffer& arena, VkBufferUsageFlags usage, size_t bytes, size_t alignment,
+	VkBuffer& out_buffer, VkDeviceSize& out_offset)
+{
+	RMLUI_VK_ASSERTMSG(m_p_allocator, "VMA allocator must be initialized");
+	const size_t aligned_cursor = AlignUp(arena.cursor_bytes, alignment);
+	if (!arena.buffer || aligned_cursor + bytes > arena.capacity_bytes)
+	{
+		const size_t previous_capacity = arena.capacity_bytes;
+		if (arena.buffer)
+		{
+			m_pending_for_deletion_batch_buffers.push_back({arena.buffer, arena.allocation, m_frame_counter});
+			arena = {};
+		}
+
+		constexpr size_t kMinInitialCapacity = 512u * 1024u;
+		const size_t target_capacity = previous_capacity ? (previous_capacity * 2u) : kMinInitialCapacity;
+		const size_t new_capacity = AlignUp(Rml::Math::Max(target_capacity, bytes), size_t(65536));
+
+		VkBufferCreateInfo info_buffer = {};
+		info_buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+		info_buffer.size = static_cast<VkDeviceSize>(new_capacity);
+		info_buffer.usage = usage;
+		info_buffer.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+		VmaAllocationCreateInfo info_alloc = {};
+		info_alloc.usage = VMA_MEMORY_USAGE_AUTO;
+		info_alloc.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+		info_alloc.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+		info_alloc.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+
+		VkBuffer p_buffer = nullptr;
+		VmaAllocation p_allocation = nullptr;
+		VmaAllocationInfo alloc_info = {};
+		const VkResult status = vmaCreateBuffer(m_p_allocator, &info_buffer, &info_alloc, &p_buffer, &p_allocation, &alloc_info);
+		RMLUI_VK_ASSERTMSG(status == VK_SUCCESS, "failed to create Vulkan batch upload buffer");
+		if (status != VK_SUCCESS || !p_buffer || !alloc_info.pMappedData)
+			return nullptr;
+
+		arena.buffer = p_buffer;
+		arena.allocation = p_allocation;
+		arena.mapped = alloc_info.pMappedData;
+		arena.capacity_bytes = new_capacity;
+		arena.cursor_bytes = 0;
+	}
+
+	const size_t offset = AlignUp(arena.cursor_bytes, alignment);
+	arena.cursor_bytes = offset + bytes;
+	out_buffer = arena.buffer;
+	out_offset = static_cast<VkDeviceSize>(offset);
+	return static_cast<std::uint8_t*>(arena.mapped) + offset;
+}
+
+void RenderInterface_VK::Update_PendingForDeletion_BatchBuffers(bool force_all) noexcept
+{
+	if (!m_p_allocator)
+		return;
+
+	for (auto it = m_pending_for_deletion_batch_buffers.begin(); it != m_pending_for_deletion_batch_buffers.end();)
+	{
+		if (force_all || (m_frame_counter - it->frame_stamp >= uint64_t(kSwapchainBackBufferCount)))
+		{
+			if (it->buffer && it->allocation)
+				vmaDestroyBuffer(m_p_allocator, it->buffer, it->allocation);
+			it = m_pending_for_deletion_batch_buffers.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+}
+
+void RenderInterface_VK::Shutdown_BatchArenas() noexcept
+{
+	Update_PendingForDeletion_BatchBuffers(true);
+
+	if (!m_p_allocator)
+		return;
+
+	auto destroy_arena = [this](BatchUploadBuffer& arena) {
+		if (arena.buffer && arena.allocation)
+			vmaDestroyBuffer(m_p_allocator, arena.buffer, arena.allocation);
+		arena = {};
+	};
+
+	for (BatchUploadBuffer& arena : m_batch_vertex_arenas)
+		destroy_arena(arena);
+	for (BatchUploadBuffer& arena : m_batch_index_arenas)
+		destroy_arena(arena);
+}
+
+void RenderInterface_VK::FlushBatches()
+{
+	if (!m_draw_batcher.HasPendingDraws() || !m_p_current_command_buffer)
+		return;
+
+	RMLUI_ZoneScopedN("Vulkan - FlushBatches");
+
+	const bool saved_scissor_was_set = m_is_scissor_was_set;
+	const Rml::Rectanglei saved_scissor = m_scissor;
+	const uint32_t active_frame_index = m_command_buffer_ring.Get_ActiveFrameIndex();
+
+	m_draw_batcher.Flush([this, active_frame_index](Rml::Span<const Rml::Vertex> verts, Rml::Span<const uint32_t> inds,
+							 Rml::Span<const Rml::Backend::BatchCommand> cmds, const Rml::Backend::DrawBatcher& batcher) {
+		const size_t vertex_bytes = verts.size() * sizeof(Rml::Vertex);
+		const size_t index_bytes = inds.size() * sizeof(uint32_t);
+
+		VkBuffer vb = nullptr;
+		VkDeviceSize vb_offset = 0;
+		VkBuffer ib = nullptr;
+		VkDeviceSize ib_offset = 0;
+		void* p_vb_dst = AllocateBatchUploadSlice(m_batch_vertex_arenas[active_frame_index], VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertex_bytes, 16,
+			vb, vb_offset);
+		void* p_ib_dst = AllocateBatchUploadSlice(m_batch_index_arenas[active_frame_index], VK_BUFFER_USAGE_INDEX_BUFFER_BIT, index_bytes, 4, ib,
+			ib_offset);
+		if (!p_vb_dst || !p_ib_dst)
+			return;
+
+		std::memcpy(p_vb_dst, verts.data(), vertex_bytes);
+		std::memcpy(p_ib_dst, inds.data(), index_bytes);
+
+		vkCmdBindVertexBuffers(m_p_current_command_buffer, 0, 1, &vb, &vb_offset);
+		vkCmdBindIndexBuffer(m_p_current_command_buffer, ib, ib_offset, VK_INDEX_TYPE_UINT32);
+
+		ProgramId bound_program = ProgramId::None;
+		uint32_t bound_transform_id = UINT32_MAX;
+		Rml::TextureHandle bound_texture = static_cast<Rml::TextureHandle>(-1);
+		bool has_bound_scissor = false;
+		Rml::Rectanglei bound_scissor = Rml::Rectanglei::MakeInvalid();
+		uint32_t bound_stencil_ref = UINT32_MAX;
+
+		for (const Rml::Backend::BatchCommand& cmd : cmds)
+		{
+			VkRect2D scissor_rect = {};
+			if (cmd.key.scissor.Valid())
+			{
+				const int x_min = Rml::Math::Clamp(cmd.key.scissor.Left(), 0, m_width);
+				const int y_min = Rml::Math::Clamp(cmd.key.scissor.Top(), 0, m_height);
+				const int x_max = Rml::Math::Clamp(cmd.key.scissor.Right(), x_min, m_width);
+				const int y_max = Rml::Math::Clamp(cmd.key.scissor.Bottom(), y_min, m_height);
+				if (x_max <= x_min || y_max <= y_min)
+					continue;
+				scissor_rect.offset.x = x_min;
+				scissor_rect.offset.y = y_min;
+				scissor_rect.extent.width = static_cast<uint32_t>(x_max - x_min);
+				scissor_rect.extent.height = static_cast<uint32_t>(y_max - y_min);
+			}
+			else
+			{
+				scissor_rect = m_scissor_original;
+			}
+
+			if (!has_bound_scissor || cmd.key.scissor != bound_scissor)
+			{
+				vkCmdSetScissor(m_p_current_command_buffer, 0, 1, &scissor_rect);
+				bound_scissor = cmd.key.scissor;
+				has_bound_scissor = true;
+			}
+
+			const ProgramId program_id = static_cast<ProgramId>(cmd.key.pipeline_tag);
+			if (program_id != bound_program)
+			{
+				UseProgram(program_id);
+				bound_program = program_id;
+				bound_transform_id = UINT32_MAX;
+				bound_texture = static_cast<Rml::TextureHandle>(-1);
+			}
+
+			if (static_cast<uint32_t>(cmd.key.stencil_ref) != bound_stencil_ref)
+			{
+				vkCmdSetStencilReference(m_p_current_command_buffer, VK_STENCIL_FACE_FRONT_AND_BACK, static_cast<uint32_t>(cmd.key.stencil_ref));
+				bound_stencil_ref = static_cast<uint32_t>(cmd.key.stencil_ref);
+			}
+
+			if (cmd.key.transform_id != bound_transform_id)
+			{
+				ConstantBufferType* p_cb = Get_ConstantBuffer(active_frame_index);
+				if (p_cb && p_cb->m_p_gpu_start_memory_for_binding_data)
+				{
+					const Rml::Matrix4f& matrix = batcher.GetTransform(cmd.key.transform_id);
+					const Rml::Vector2f zero_translation(0.f, 0.f);
+					std::uint8_t* p_dst = static_cast<std::uint8_t*>(p_cb->m_p_gpu_start_memory_for_binding_data) + p_cb->m_alloc_info.offset;
+					std::memcpy(p_dst, matrix.data(), sizeof(Rml::Matrix4f));
+					std::memcpy(p_dst + sizeof(Rml::Matrix4f), &zero_translation.x, sizeof(Rml::Vector2f));
+
+					VkDescriptorSet p_set = m_manager_buffer.Get_ConstantBufferDescriptorSetByIndex(p_cb->m_alloc_info.buffer_index);
+					RMLUI_VK_ASSERTMSG(p_set, "must be valid!");
+					const uint32_t dynamic_offset = static_cast<uint32_t>(p_cb->m_alloc_info.offset);
+					vkCmdBindDescriptorSets(m_p_current_command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_p_pipeline_layout_transform_texture, 0,
+						1, &p_set, 1, &dynamic_offset);
+				}
+				bound_transform_id = cmd.key.transform_id;
+			}
+
+			if (cmd.key.texture != bound_texture)
+			{
+				TextureHandleType* p_handle_texture = reinterpret_cast<TextureHandleType*>(cmd.key.texture);
+				if (p_handle_texture)
+					BindTexture(p_handle_texture, 1);
+				bound_texture = cmd.key.texture;
+			}
+
+			vkCmdDrawIndexed(m_p_current_command_buffer, cmd.index_count, 1, cmd.first_index, 0, 0);
+		}
+	});
+
+	// Restore active scissor and stencil reference for any subsequent direct draw calls.
+	if (saved_scissor_was_set && saved_scissor.Valid())
+	{
+		const int x_min = Rml::Math::Clamp(saved_scissor.Left(), 0, m_width);
+		const int y_min = Rml::Math::Clamp(saved_scissor.Top(), 0, m_height);
+		const int x_max = Rml::Math::Clamp(saved_scissor.Right(), x_min, m_width);
+		const int y_max = Rml::Math::Clamp(saved_scissor.Bottom(), y_min, m_height);
+		VkRect2D restore_scissor = {};
+		restore_scissor.offset.x = x_min;
+		restore_scissor.offset.y = y_min;
+		restore_scissor.extent.width = static_cast<uint32_t>(x_max - x_min);
+		restore_scissor.extent.height = static_cast<uint32_t>(y_max - y_min);
+		vkCmdSetScissor(m_p_current_command_buffer, 0, 1, &restore_scissor);
+	}
+	else
+	{
+		vkCmdSetScissor(m_p_current_command_buffer, 0, 1, &m_scissor_original);
+	}
+	vkCmdSetStencilReference(m_p_current_command_buffer, VK_STENCIL_FACE_FRONT_AND_BACK, m_is_stencil_enabled ? m_stencil_ref_value : 0);
+}
+
 void RenderInterface_VK::RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture)
 {
 	RMLUI_ZoneScopedN("Vulkan - RenderGeometry");
+
+	if (m_p_current_command_buffer == nullptr)
+		return;
+
+	GeometryHandleType* p_handle_geometry = reinterpret_cast<GeometryHandleType*>(geometry);
+	RMLUI_ASSERTMSG(p_handle_geometry, "expected valid pointer!");
+	if (!p_handle_geometry)
+		return;
+
+	const Rml::Span<const Rml::Vertex> cpu_vertices = p_handle_geometry->Get_CPUVertices();
+	const Rml::Span<const int> cpu_indices = p_handle_geometry->Get_CPUIndices();
+
+	const bool can_batch = m_batching_enabled && m_white_texture != 0 && texture != TexturePostprocess && texture != TextureEnableWithoutBinding &&
+		m_current_clip_operation == -1 && p_handle_geometry->Get_ConstantBuffer() == nullptr && !cpu_vertices.empty() && !cpu_indices.empty() &&
+		!m_draw_batcher.ExceedsSingleFlushCapacity(cpu_vertices.size(), cpu_indices.size());
+
+	if (!can_batch)
+	{
+		FlushBatches();
+		RenderGeometryDirect(geometry, translation, texture);
+		return;
+	}
+
+	ProgramId program_id = ProgramId::Texture_Stencil_Disabled;
+	if (m_is_stencil_enabled)
+		program_id = m_is_stencil_equal ? ProgramId::Texture_Stencil_Equal : ProgramId::Texture_Stencil_Always;
+
+	Rml::Backend::BatchKey key;
+	key.texture = texture ? texture : m_white_texture;
+	key.scissor = m_is_scissor_was_set ? m_scissor : Rml::Rectanglei::MakeInvalid();
+	key.transform_id = m_draw_batcher.GetCurrentTransformId();
+	key.pipeline_tag = static_cast<uint8_t>(program_id);
+	key.stencil_ref = static_cast<uint8_t>(m_is_stencil_enabled ? m_stencil_ref_value : 0u);
+
+	if (!m_draw_batcher.Submit(cpu_vertices, cpu_indices, translation, key))
+	{
+		FlushBatches();
+		key.transform_id = m_draw_batcher.GetCurrentTransformId();
+		m_draw_batcher.Submit(cpu_vertices, cpu_indices, translation, key);
+	}
+}
+
+void RenderInterface_VK::RenderGeometryDirect(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture)
+{
+	RMLUI_ZoneScopedN("Vulkan - RenderGeometryDirect");
 
 	if (m_p_current_command_buffer == nullptr)
 		return;
@@ -3802,6 +4104,7 @@ void RenderInterface_VK::ReleaseGeometry(Rml::CompiledGeometryHandle geometry)
 void RenderInterface_VK::EnableClipMask(bool enable)
 {
 	RMLUI_ZoneScopedN("Vulkan - EnableClipMask");
+	FlushBatches();
 
 	m_is_stencil_enabled = enable;
 
@@ -3814,6 +4117,7 @@ void RenderInterface_VK::EnableClipMask(bool enable)
 void RenderInterface_VK::RenderToClipMask(Rml::ClipMaskOperation mask_operation, Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation)
 {
 	RMLUI_ZoneScopedN("Vulkan - RenderToClipMask");
+	FlushBatches();
 	RMLUI_ASSERTMSG(m_is_stencil_enabled, "must be enabled!");
 
 	const bool clear_stencil = (mask_operation == Rml::ClipMaskOperation::Set || mask_operation == Rml::ClipMaskOperation::SetInverse);
@@ -3864,6 +4168,7 @@ void RenderInterface_VK::RenderToClipMask(Rml::ClipMaskOperation mask_operation,
 Rml::LayerHandle RenderInterface_VK::PushLayer()
 {
 	RMLUI_ZoneScopedN("Vulkan - PushLayer");
+	FlushBatches();
 
 	EndActiveRenderPass();
 
@@ -3883,6 +4188,7 @@ Rml::LayerHandle RenderInterface_VK::PushLayer()
 void RenderInterface_VK::PopLayer()
 {
 	RMLUI_ZoneScopedN("Vulkan - PopLayer");
+	FlushBatches();
 
 	m_manager_render_layer.PopLayer();
 	BindRenderTarget(m_manager_render_layer.GetTopLayer());
@@ -3892,6 +4198,7 @@ void RenderInterface_VK::CompositeLayers(Rml::LayerHandle source, Rml::LayerHand
 	Rml::Span<const Rml::CompiledFilterHandle> filters)
 {
 	RMLUI_ZoneScopedN("Vulkan - CompositeLayers");
+	FlushBatches();
 
 	if (m_is_scissor_was_set && m_scissor.Valid() && (m_scissor.Width() <= 0 || m_scissor.Height() <= 0))
 		return;
@@ -4689,6 +4996,7 @@ void RenderInterface_VK::BlitFramebuffer(const Gfx::FramebufferData& source, con
 Rml::TextureHandle RenderInterface_VK::SaveLayerAsTexture()
 {
 	RMLUI_ZoneScopedN("Vulkan - SaveLayerAsTexture");
+	FlushBatches();
 	RMLUI_ASSERT(m_scissor.Valid());
 
 	const Rml::Rectanglei bounds = m_scissor;
@@ -4741,6 +5049,7 @@ Rml::TextureHandle RenderInterface_VK::SaveLayerAsTexture()
 Rml::CompiledFilterHandle RenderInterface_VK::SaveLayerAsMaskImage()
 {
 	RMLUI_ZoneScopedN("Vulkan - SaveLayerAsMaskImage");
+	FlushBatches();
 
 	BlitLayerToPostprocessPrimary(m_manager_render_layer.GetTopLayerHandle());
 
@@ -4956,6 +5265,7 @@ void RenderInterface_VK::RenderShader(Rml::CompiledShaderHandle shader_handle, R
 	Rml::TextureHandle texture)
 {
 	RMLUI_ZoneScopedN("Vulkan - RenderShader");
+	FlushBatches();
 	RMLUI_ASSERT(shader_handle && geometry_handle);
 
 	// fixing unreferenced parameter
@@ -5201,6 +5511,8 @@ Rml::TextureHandle RenderInterface_VK::CreateTexture(Rml::Span<const Rml::byte> 
 void RenderInterface_VK::ReleaseTexture(Rml::TextureHandle texture_handle)
 {
 	RMLUI_ZoneScopedN("Vulkan - ReleaseTexture");
+	if (m_draw_batcher.ReferencesTexture(texture_handle))
+		FlushBatches();
 
 	TextureHandleType* p_texture = reinterpret_cast<TextureHandleType*>(texture_handle);
 
