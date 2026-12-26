@@ -161,8 +161,11 @@ void RenderManager::SetClipMask(ClipMaskOperation operation, Geometry* geometry,
 	RMLUI_ASSERT(geometry && geometry->render_manager == this);
 	if (clip_mask_dirty && !state.clip_mask_list.empty())
 		frame_stats.skipped_clip_masks += 1;
+	// Callers (such as GeometryBoxShadow) commonly pass stack-allocated Geometry instances that go out of scope
+	// immediately after SetClipMask(), so this overload must apply the stencil mask eagerly while geometry is alive.
 	state.clip_mask_list = {ClipMaskGeometry{operation, geometry, translation, nullptr}};
-	clip_mask_dirty = true;
+	clip_mask_dirty = false;
+	ApplyClipMask(state.clip_mask_list);
 	clip_state_version += 1;
 }
 
@@ -447,6 +450,18 @@ Mesh RenderManager::ReleaseResource(const Geometry& geometry)
 {
 	RMLUI_ASSERT(geometry.render_manager == this && geometry.resource_handle != geometry.InvalidHandle());
 	RMLUI_ZoneScopedNC("ReleaseGeometry", 0x1E60D2);
+
+	if (clip_mask_dirty)
+	{
+		for (const ClipMaskGeometry& entry : state.clip_mask_list)
+		{
+			if (entry.geometry == &geometry)
+			{
+				FlushClipMask();
+				break;
+			}
+		}
+	}
 
 	GeometryData data = geometry_list.erase(geometry.resource_handle);
 	if (data.handle)
