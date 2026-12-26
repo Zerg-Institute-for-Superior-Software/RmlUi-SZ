@@ -4,8 +4,32 @@
 #include "../../Include/RmlUi/Core/StringUtilities.h"
 #include "../../Include/RmlUi/Core/StyleSheetSpecification.h"
 #include "PropertyShorthandDefinition.h"
+#include <cmath>
+#include <cstdlib>
 
 namespace Rml {
+
+static bool ParseFiniteNumberOrSeconds(const String& argument, float& out_number, bool& out_has_seconds)
+{
+	char* end = nullptr;
+	const float value = std::strtof(argument.c_str(), &end);
+	if (end == argument.c_str() || !std::isfinite(value))
+		return false;
+
+	if (*end == '\0')
+	{
+		out_number = value;
+		out_has_seconds = false;
+		return true;
+	}
+	if (end[0] == 's' && end[1] == '\0')
+	{
+		out_number = value;
+		out_has_seconds = true;
+		return true;
+	}
+	return false;
+}
 
 enum class KeywordType { None, Tween, All, Alternate, Infinite, Paused };
 
@@ -159,12 +183,12 @@ bool PropertyParserAnimation::ParseAnimation(Property& property, const StringLis
 			{
 				// Either <duration>, <delay>, <num_iterations> or a <keyframes-name>
 				float number = 0.0f;
-				int count = 0;
+				bool has_seconds = false;
 
-				if (sscanf(argument.c_str(), "%fs%n", &number, &count) == 1)
+				if (ParseFiniteNumberOrSeconds(argument, number, has_seconds))
 				{
-					// Found a number, if there was an 's' unit, count will be positive
-					if (count > 0)
+					// Found a finite number; 's' unit indicates duration or delay
+					if (has_seconds)
 					{
 						// Duration or delay was assigned
 						if (!duration_found)
@@ -262,12 +286,12 @@ bool PropertyParserAnimation::ParseTransition(Property& property, const StringLi
 			{
 				// Either <duration>, <delay> or a <property name>
 				float number = 0.0f;
-				int count = 0;
+				bool has_seconds = false;
 
-				if (sscanf(argument.c_str(), "%fs%n", &number, &count) == 1)
+				if (ParseFiniteNumberOrSeconds(argument, number, has_seconds))
 				{
-					// Found a number, if there was an 's' unit, count will be positive
-					if (count > 0)
+					// Found a finite number; 's' unit indicates duration or delay
+					if (has_seconds)
 					{
 						// Duration or delay was assigned
 						if (!duration_found)

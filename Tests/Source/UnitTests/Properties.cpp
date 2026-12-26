@@ -4,10 +4,12 @@
 #include <RmlUi/Core/DecorationTypes.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Math.h>
 #include <RmlUi/Core/PropertyDictionary.h>
 #include <RmlUi/Core/StyleSheetSpecification.h>
 #include <RmlUi/Core/StyleSheetTypes.h>
 #include <doctest.h>
+#include <limits>
 
 using namespace Rml;
 
@@ -257,6 +259,53 @@ TEST_CASE("Property.ToString")
 
 	CHECK(ParsedValue("filter", "drop-shadow(#000 30px 20px 5px) opacity(0.2) sepia(0.2)") ==
 		"drop-shadow(#000 30px 20px 5px) opacity(0.2) sepia(0.2)");
+
+	Rml::Shutdown();
+}
+
+TEST_CASE("Property.TransformMalformedShortValues")
+{
+	TestsSystemInterface system_interface;
+	TestsRenderInterface render_interface;
+	SetRenderInterface(&render_interface);
+	SetSystemInterface(&system_interface);
+
+	REQUIRE(Rml::Initialise());
+
+	const char* malformed_values[] = {
+		"?",
+		"scale(0.9)?",
+		"persp",
+		"translate(",
+		"matrix3d(1,2)",
+	};
+
+	for (const char* value : malformed_values)
+	{
+		PropertyDictionary properties;
+		CHECK_FALSE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "transform", value));
+		CHECK(properties.GetNumProperties() == 0);
+	}
+
+	// Non-finite numbers and overflowed floats must not trigger float-to-int UB.
+	{
+		PropertyDictionary properties;
+		CHECK_FALSE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "width", "1e40px"));
+		CHECK_FALSE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "width", "infpx"));
+		CHECK_FALSE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "width", "nanpx"));
+		CHECK(properties.GetNumProperties() == 0);
+
+		CHECK(Math::RoundToInteger(std::numeric_limits<float>::infinity()) == 0);
+		CHECK(Math::RoundToInteger(-std::numeric_limits<float>::infinity()) == 0);
+		CHECK(Math::RoundToInteger(std::numeric_limits<float>::quiet_NaN()) == 0);
+		CHECK(Math::RoundToInteger(1e30f) == std::numeric_limits<int>::max());
+		CHECK(Math::RoundToInteger(-1e30f) == std::numeric_limits<int>::min());
+
+		// Animation name starting with "inf" must not be misparsed as infinite float.
+		PropertyDictionary anim_props;
+		CHECK(StyleSheetSpecification::ParsePropertyDeclaration(anim_props, "animation", "1s linear info_slide"));
+		CHECK(anim_props.GetNumProperties() == 1);
+	}
 
 	Rml::Shutdown();
 }

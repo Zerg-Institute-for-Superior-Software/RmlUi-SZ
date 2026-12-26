@@ -167,9 +167,10 @@ bool PropertyParserTransform::Scan(int& out_bytes_read, const char* str, const c
 	total_bytes_read += bytes_read;
 
 	/* find the keyword */
-	if (!memcmp(str, keyword, strlen(keyword)))
+	const size_t keyword_len = strlen(keyword);
+	if (strncmp(str, keyword, keyword_len) == 0)
 	{
-		bytes_read = (int)strlen(keyword);
+		bytes_read = static_cast<int>(keyword_len);
 		str += bytes_read;
 		total_bytes_read += bytes_read;
 	}

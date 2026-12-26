@@ -2,6 +2,7 @@
 #include "../../Include/RmlUi/Core/Types.h"
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 
 namespace Rml {
 
@@ -118,22 +119,38 @@ namespace Math {
 		return std::floor(value);
 	}
 
+	static inline int SaturateFloatToInt(float value)
+	{
+		if (!std::isfinite(value))
+			return 0;
+		// Largest IEEE-754 float strictly less than INT_MAX is 2147483520.0f (2^31 - 128); INT_MIN (-2^31) is exact.
+		constexpr float kMinIntFloat = -2147483648.0f;
+		constexpr float kMaxIntFloat = 2147483520.0f;
+		if (value >= kMaxIntFloat)
+			return std::numeric_limits<int>::max();
+		if (value <= kMinIntFloat)
+			return std::numeric_limits<int>::min();
+		return static_cast<int>(value);
+	}
+
 	RMLUICORE_API int RoundToInteger(float value)
 	{
+		if (!std::isfinite(value))
+			return 0;
 		if (value > 0.0f)
-			return int(value + 0.5f);
+			return SaturateFloatToInt(value + 0.5f);
 
-		return int(value - 0.5f);
+		return SaturateFloatToInt(value - 0.5f);
 	}
 
 	RMLUICORE_API int RoundUpToInteger(float value)
 	{
-		return int(std::ceil(value));
+		return SaturateFloatToInt(std::ceil(value));
 	}
 
 	RMLUICORE_API int RoundDownToInteger(float value)
 	{
-		return int(std::floor(value));
+		return SaturateFloatToInt(std::floor(value));
 	}
 
 	RMLUICORE_API float DecomposeFractionalIntegral(float value, float* integral)

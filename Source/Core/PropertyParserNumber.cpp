@@ -1,4 +1,5 @@
 #include "PropertyParserNumber.h"
+#include <cmath>
 #include <stdlib.h>
 
 namespace Rml {
@@ -59,9 +60,9 @@ bool PropertyParserNumber::ParseValue(Property& property, const String& value, c
 
 	char* str_end = nullptr;
 	float float_value = strtof(str_number.c_str(), &str_end);
-	if (str_number.c_str() == str_end)
+	if (str_number.c_str() == str_end || !std::isfinite(float_value))
 	{
-		// Number conversion failed
+		// Number conversion failed or non-finite value
 		return false;
 	}
 
