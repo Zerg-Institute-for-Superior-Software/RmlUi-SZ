@@ -45,5 +45,7 @@ struct ShaderElementData {
 	CompiledShader shader;
 };
 Pool<ShaderElementData>& GetShaderElementDataPool();
+void InitializeShaderElementDataPool();
+void ShutdownShaderElementDataPool();
 
 } // namespace Rml

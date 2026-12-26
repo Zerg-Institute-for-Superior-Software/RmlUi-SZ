@@ -32,8 +32,8 @@ struct DebugDumpLayoutTree {
 	DebugDumpLayoutTree(Element* element, BlockContainer* block_box) : element(element), block_box(block_box)
 	{
 		// When an element with this ID is encountered, dump the formatted layout tree (including for all descendant formatting contexts).
-		static const String debug_trigger_id = "rmlui-debug-layout";
-		is_printing_tree_root = element->HasAttribute(debug_trigger_id);
+		constexpr char debug_trigger_id[] = "rmlui-debug-layout";
+		is_printing_tree_root = !element->GetAttributes().empty() && element->HasAttribute(debug_trigger_id);
 		if (is_printing_tree_root)
 			g_debug_dumping_layout_tree = true;
 	}

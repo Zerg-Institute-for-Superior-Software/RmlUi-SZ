@@ -2,8 +2,11 @@
 #include "../Common/TestsShell.h"
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
+#include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/SystemInterface.h>
 #include <Shell.h>
 #include <algorithm>
 #include <doctest.h>
@@ -429,4 +432,99 @@ TEST_CASE("core.RemoveContext")
 	}
 
 	Shell::Shutdown();
+}
+
+TEST_CASE("core.repeated_init_shutdown_cycles")
+{
+	TestsRenderInterface* render_interface = TestsShell::GetTestsRenderInterface();
+	if (!render_interface)
+		return;
+
+	static const String lifecycle_rml = R"RML(
+<rml>
+<head>
+	<title>Lifecycle</title>
+	<link type="text/rcss" href="/assets/rml.rcss"/>
+	<style>
+		body {
+			font-family: LatoLatin;
+			font-size: 14px;
+			width: 400px;
+			height: 300px;
+		}
+		@keyframes grad_anim {
+			from { decorator: horizontal-gradient(#ff0000 #00ff00); }
+			to { decorator: horizontal-gradient(#0000ff #ffff00); }
+		}
+		.anim {
+			display: block;
+			width: 80px;
+			height: 40px;
+			animation: 1s linear infinite grad_anim;
+		}
+		progress {
+			display: block;
+			width: 50px;
+			height: 20px;
+		}
+	</style>
+</head>
+<body data-model="lifecycle_model">
+	<div class="anim">{{label}}</div>
+	<progress direction="clockwise" start-edge="bottom" value="0.5"/>
+	<input type="text" placeholder="enter text"/>
+</body>
+</rml>
+)RML";
+
+	const Vector2i window_size = {640, 480};
+
+	for (int cycle = 0; cycle < 3; ++cycle)
+	{
+		TestsShell::ResetTestsRenderInterface();
+		render_interface = TestsShell::GetTestsRenderInterface();
+		TestsSystemInterface* system_interface = TestsShell::GetTestsSystemInterface();
+		Shell::Initialize();
+		Rml::SetSystemInterface(system_interface);
+		Rml::SetRenderInterface(render_interface);
+		REQUIRE(Rml::Initialise());
+		Shell::LoadFonts();
+
+		// Exercise default clipboard fallback lifecycle across init/shutdown cycles.
+		SystemInterface default_sys;
+		default_sys.SetClipboardText("cycle_clip");
+		String clip_out;
+		default_sys.GetClipboardText(clip_out);
+		CHECK(clip_out == "cycle_clip");
+
+		Context* context = Rml::CreateContext("lifecycle", window_size);
+		REQUIRE(context);
+
+		String label = "cycle_" + ToString(cycle);
+		DataModelConstructor ctor = context->CreateDataModel("lifecycle_model");
+		REQUIRE(ctor);
+		REQUIRE(ctor.Bind("label", &label));
+
+		ElementDocument* doc = context->LoadDocumentFromMemory(lifecycle_rml);
+		REQUIRE(doc);
+		doc->Show();
+
+		// Drive animation + key modifier event parameters + rendering.
+		context->ProcessKeyDown(Input::KI_A, Input::KM_CTRL | Input::KM_SHIFT);
+		context->Update();
+		context->Render();
+		system_interface->SetManualTime(0.5);
+		context->Update();
+		context->Render();
+
+		doc->Close();
+		Rml::Shutdown();
+		Shell::Shutdown();
+
+		const auto& counters = render_interface->GetCounters();
+		CHECK(counters.generate_texture + counters.load_texture == counters.release_texture);
+		CHECK(counters.compile_geometry == counters.release_geometry);
+	}
+
+	TestsShell::ResetTestsRenderInterface();
 }

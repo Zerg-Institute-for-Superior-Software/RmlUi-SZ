@@ -600,10 +600,8 @@ bool ElementText::UpdateFontEffects()
 
 	font_effects_dirty = false;
 
-	static const FontEffectList empty_font_effects;
-
 	// Fetch the font-effect for this text element
-	const FontEffectList* font_effects = &empty_font_effects;
+	const FontEffectList* font_effects = nullptr;
 	if (GetComputedValues().has_font_effect())
 	{
 		if (const Property* p = GetProperty(PropertyId::FontEffect))
@@ -611,9 +609,12 @@ bool ElementText::UpdateFontEffects()
 				font_effects = &effects->list;
 	}
 
+	FontEffectList empty_font_effects;
+
 	// Request a font layer configuration to match this set of effects. If this is different from
 	// our old configuration, then return true to indicate we'll need to regenerate geometry.
-	FontEffectsHandle new_font_effects_handle = GetFontEngineInterface()->PrepareFontEffects(GetFontFaceHandle(), *font_effects);
+	FontEffectsHandle new_font_effects_handle =
+		GetFontEngineInterface()->PrepareFontEffects(GetFontFaceHandle(), font_effects ? *font_effects : empty_font_effects);
 	if (new_font_effects_handle != font_effects_handle)
 	{
 		font_effects_handle = new_font_effects_handle;

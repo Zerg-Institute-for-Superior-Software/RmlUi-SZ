@@ -5,13 +5,29 @@
 #include "../../Include/RmlUi/Core/MeshUtilities.h"
 #include "../../Include/RmlUi/Core/PropertyDefinition.h"
 #include "../../Include/RmlUi/Core/RenderManager.h"
+#include "ControlledLifetimeResource.h"
 
 namespace Rml {
 
+struct ShaderElementDataPoolContainer {
+	Pool<ShaderElementData> pool{20, true};
+};
+
+static ControlledLifetimeResource<ShaderElementDataPoolContainer> shader_element_data_pool;
+
+void InitializeShaderElementDataPool()
+{
+	shader_element_data_pool.Initialize();
+}
+
+void ShutdownShaderElementDataPool()
+{
+	shader_element_data_pool.Shutdown();
+}
+
 Pool<ShaderElementData>& GetShaderElementDataPool()
 {
-	static Pool<ShaderElementData> gradient_element_data_pool(20, true);
-	return gradient_element_data_pool;
+	return shader_element_data_pool->pool;
 }
 
 DecoratorShader::DecoratorShader() {}

@@ -50,7 +50,7 @@ static DataAddress ParseAddress(const String& address_str)
 // Returns an error string on error, or nullptr on success.
 static const char* LegalVariableName(const String& name)
 {
-	static SmallUnorderedSet<String> reserved_names{"it", "it_index", "ev", "true", "false", "size", "literal"};
+	static constexpr const char* reserved_names[] = {"it", "it_index", "ev", "true", "false", "size", "literal"};
 
 	if (name.empty())
 		return "Name cannot be empty.";
@@ -67,8 +67,11 @@ static const char* LegalVariableName(const String& name)
 			return "Name must strictly contain characters a-z, A-Z, 0-9 and under_score.";
 	}
 
-	if (reserved_names.count(name_lower) == 1)
-		return "Name is reserved.";
+	for (const char* reserved : reserved_names)
+	{
+		if (name_lower == reserved)
+			return "Name is reserved.";
+	}
 
 	return nullptr;
 }

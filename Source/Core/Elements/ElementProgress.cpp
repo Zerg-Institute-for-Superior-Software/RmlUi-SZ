@@ -82,13 +82,13 @@ void ElementProgress::OnAttributeChange(const ElementAttributes& changed_attribu
 
 	if (changed_attributes.find("direction") != changed_attributes.end())
 	{
-		using DirectionNameList = Array<String, size_t(Direction::Count)>;
-		static const DirectionNameList names = {"top", "right", "bottom", "left", "clockwise", "counter-clockwise"};
+		using DirectionNameList = Array<const char*, size_t(Direction::Count)>;
+		static constexpr DirectionNameList names = {"top", "right", "bottom", "left", "clockwise", "counter-clockwise"};
 
 		direction = DefaultDirection;
 
 		String name = StringUtilities::ToLower(GetAttribute<String>("direction", ""));
-		auto it = std::find(names.begin(), names.end(), name);
+		auto it = std::find_if(names.begin(), names.end(), [&name](const char* candidate) { return name == candidate; });
 
 		size_t index = size_t(it - names.begin());
 		if (index < size_t(Direction::Count))
@@ -99,13 +99,13 @@ void ElementProgress::OnAttributeChange(const ElementAttributes& changed_attribu
 
 	if (changed_attributes.find("start-edge") != changed_attributes.end())
 	{
-		using StartEdgeNameList = Array<String, size_t(StartEdge::Count)>;
-		static const StartEdgeNameList names = {"top", "right", "bottom", "left"};
+		using StartEdgeNameList = Array<const char*, size_t(StartEdge::Count)>;
+		static constexpr StartEdgeNameList names = {"top", "right", "bottom", "left"};
 
 		start_edge = DefaultStartEdge;
 
 		String name = StringUtilities::ToLower(GetAttribute<String>("start-edge", ""));
-		auto it = std::find(names.begin(), names.end(), name);
+		auto it = std::find_if(names.begin(), names.end(), [&name](const char* candidate) { return name == candidate; });
 
 		size_t index = size_t(it - names.begin());
 		if (index < size_t(StartEdge::Count))

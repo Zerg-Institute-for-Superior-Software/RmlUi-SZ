@@ -2,16 +2,27 @@
 #include "../../Include/RmlUi/Core/Log.h"
 #include "../../Include/RmlUi/Core/StringUtilities.h"
 #include "../../Include/RmlUi/Core/URL.h"
+#include "ControlledLifetimeResource.h"
 #include "LogDefault.h"
 #include <chrono>
 
 namespace Rml {
 
+static ControlledLifetimeResource<String> default_clipboard_text;
+
 static String& GlobalClipBoardText()
 {
-	static String clipboard_text;
-	return clipboard_text;
+	default_clipboard_text.InitializeIfEmpty();
+	return *default_clipboard_text.operator->();
 }
+
+namespace Detail {
+	void ShutdownDefaultClipboard()
+	{
+		if (default_clipboard_text)
+			default_clipboard_text.Shutdown();
+	}
+} // namespace Detail
 
 SystemInterface::SystemInterface() {}
 

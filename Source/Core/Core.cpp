@@ -15,6 +15,7 @@
 #include "BoxShadowCache.h"
 #include "ComputeProperty.h"
 #include "ControlledLifetimeResource.h"
+#include "DecoratorShader.h"
 #include "ElementMeta.h"
 #include "ElementStyle.h"
 #include "EventSpecification.h"
@@ -63,14 +64,20 @@ static ControlledLifetimeResource<CoreData> core_data;
 
 static bool initialised = false;
 
+namespace Detail {
+	void ShutdownDefaultClipboard();
+}
+
 static void InitializeMemoryPools()
 {
 	Detail::InitializeElementInstancerPools();
 	ElementMetaPool::Initialize();
 	LayoutPools::Initialize();
+	InitializeShaderElementDataPool();
 }
 static void ReleaseMemoryPools()
 {
+	ShutdownShaderElementDataPool();
 	LayoutPools::Shutdown();
 	ElementMetaPool::Shutdown();
 	Detail::ShutdownElementInstancerPools();
@@ -193,6 +200,7 @@ void Shutdown()
 	system_interface = nullptr;
 
 	core_data.Shutdown();
+	Detail::ShutdownDefaultClipboard();
 
 	EventSpecificationInterface::Shutdown();
 

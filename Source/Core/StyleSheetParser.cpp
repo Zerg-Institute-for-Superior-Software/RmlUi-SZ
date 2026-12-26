@@ -1127,10 +1127,11 @@ StyleSheetNode* StyleSheetParser::ImportProperties(StyleSheetNode* node, const S
 				}
 
 				// Read until we hit the next identifier. Don't match inside parenthesis in case of structural selectors.
+				constexpr char identifiers[] = "#.:[ >+~";
 				for (; end_index < rule.size(); end_index++)
 				{
-					static const String identifiers = "#.:[ >+~";
-					if (parenthesis_count == 0 && identifiers.find(rule[end_index]) != String::npos && !IsEscapedCharacter(rule, end_index))
+					if (parenthesis_count == 0 && memchr(identifiers, rule[end_index], sizeof(identifiers) - 1) != nullptr &&
+						!IsEscapedCharacter(rule, end_index))
 						break;
 
 					if (rule[end_index] == '(' && !IsEscapedCharacter(rule, end_index))
@@ -1176,8 +1177,8 @@ StyleSheetNode* StyleSheetParser::ImportProperties(StyleSheetNode* node, const S
 			index = end_index;
 
 			// If we reached a combinator then we submit the current node and start fresh with a new node.
-			static const String combinators(" >+~");
-			if (combinators.find(rule[index]) != String::npos)
+			constexpr char combinators[] = " >+~";
+			if (index < rule.size() && memchr(combinators, rule[index], sizeof(combinators) - 1) != nullptr)
 				break;
 		}
 

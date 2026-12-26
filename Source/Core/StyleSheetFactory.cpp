@@ -8,7 +8,12 @@
 
 namespace Rml {
 
-static UniquePtr<StyleSheetFactory> instance;
+namespace Detail {
+	void InitializeStyleSheetScratch();
+	void ShutdownStyleSheetScratch();
+} // namespace Detail
+
+static StyleSheetFactory* instance = nullptr;
 
 StyleSheetFactory::StyleSheetFactory() :
 	selectors{
@@ -33,13 +38,16 @@ StyleSheetFactory::~StyleSheetFactory() {}
 bool StyleSheetFactory::Initialise()
 {
 	RMLUI_ASSERT(instance == nullptr);
-	instance = UniquePtr<StyleSheetFactory>(new StyleSheetFactory);
+	Detail::InitializeStyleSheetScratch();
+	instance = new StyleSheetFactory;
 	return true;
 }
 
 void StyleSheetFactory::Shutdown()
 {
-	instance.reset();
+	delete instance;
+	instance = nullptr;
+	Detail::ShutdownStyleSheetScratch();
 }
 
 const StyleSheetContainer* StyleSheetFactory::GetStyleSheetContainer(const String& sheet_name)

@@ -4,12 +4,32 @@
 #include "../../Include/RmlUi/Core/Profiling.h"
 #include "../../Include/RmlUi/Core/PropertyDefinition.h"
 #include "../../Include/RmlUi/Core/StyleSheetSpecification.h"
+#include "ControlledLifetimeResource.h"
 #include "ElementDefinition.h"
 #include "ElementStyle.h"
 #include "StyleSheetNode.h"
 #include <algorithm>
 
 namespace Rml {
+
+namespace {
+struct StyleSheetScratchData {
+	DecoratorPtrList non_cached_decorator_list;
+	Vector<const StyleSheetNode*> applicable_nodes;
+};
+ControlledLifetimeResource<StyleSheetScratchData> stylesheet_scratch;
+} // namespace
+
+namespace Detail {
+void InitializeStyleSheetScratch()
+{
+	stylesheet_scratch.Initialize();
+}
+void ShutdownStyleSheetScratch()
+{
+	stylesheet_scratch.Shutdown();
+}
+} // namespace Detail
 
 StyleSheet::StyleSheet()
 {
@@ -88,8 +108,8 @@ const Keyframes* StyleSheet::GetKeyframes(const String& name) const
 const DecoratorPtrList& StyleSheet::InstanceDecorators(RenderManager& render_manager, const DecoratorDeclarationList& declaration_list,
 	const PropertySource* source) const
 {
-	RMLUI_ASSERT_NONRECURSIVE; // Since we may return a reference to the below static variable.
-	static DecoratorPtrList non_cached_decorator_list;
+	RMLUI_ASSERT_NONRECURSIVE; // Since we may return a reference to the scratch list.
+	DecoratorPtrList& non_cached_decorator_list = stylesheet_scratch->non_cached_decorator_list;
 
 	// Empty declaration values are used for interpolated values which we don't want to cache.
 	const bool enable_cache = !declaration_list.value.empty();
@@ -166,11 +186,11 @@ SharedPtr<const ElementDefinition> StyleSheet::GetElementDefinition(const Elemen
 {
 	RMLUI_ASSERT_NONRECURSIVE;
 
-	// Using static to avoid allocations. Make sure we don't call this function recursively.
-	static Vector<const StyleSheetNode*> applicable_nodes;
+	// Reuse scratch buffer to avoid allocations. Make sure we don't call this function recursively.
+	Vector<const StyleSheetNode*>& applicable_nodes = stylesheet_scratch->applicable_nodes;
 	applicable_nodes.clear();
 
-	auto AddApplicableNodes = [element](const StyleSheetIndex::NodeIndex& node_index, const String& key) {
+	auto AddApplicableNodes = [element, &applicable_nodes](const StyleSheetIndex::NodeIndex& node_index, const String& key) {
 		auto it_nodes = node_index.find(Hash<String>()(key));
 		if (it_nodes != node_index.end())
 		{

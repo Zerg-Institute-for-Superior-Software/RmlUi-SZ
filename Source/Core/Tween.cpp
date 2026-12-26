@@ -136,7 +136,7 @@ bool Tween::operator!=(const Tween& other) const
 
 String Tween::to_string() const
 {
-	static const Array<String, size_t(Count)> type_str = {
+	static constexpr Array<const char*, size_t(Count)> type_str = {
 		{"none", "back", "bounce", "circular", "cubic", "elastic", "exponential", "linear", "quadratic", "quartic", "quintic", "sine", "callback"}};
 
 	if (size_t(type_in) < type_str.size() && size_t(type_out) < type_str.size())
@@ -147,19 +147,19 @@ String Tween::to_string() const
 		}
 		else if (type_in == type_out)
 		{
-			return type_str[size_t(type_in)] + String("-in-out");
+			return String(type_str[size_t(type_in)]) + "-in-out";
 		}
 		else if (type_in == None)
 		{
-			return type_str[size_t(type_out)] + String("-out");
+			return String(type_str[size_t(type_out)]) + "-out";
 		}
 		else if (type_out == None)
 		{
-			return type_str[size_t(type_in)] + String("-in");
+			return String(type_str[size_t(type_in)]) + "-in";
 		}
 		else if (type_in != type_out)
 		{
-			return type_str[size_t(type_in)] + String("-in-") + type_str[size_t(type_out)] + String("-out");
+			return String(type_str[size_t(type_in)]) + "-in-" + type_str[size_t(type_out)] + "-out";
 		}
 	}
 	return "unknown";

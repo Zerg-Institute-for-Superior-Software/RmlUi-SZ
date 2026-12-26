@@ -1007,7 +1007,6 @@ void WidgetTextInput::ExpandSelection()
 
 const String& WidgetTextInput::GetValue() const
 {
-	static const String empty_value;
 	if (parent->IsPseudoClassSet("placeholder-shown"))
 		return empty_value;
 

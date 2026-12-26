@@ -1555,7 +1555,7 @@ void Context::GenerateMouseEventParameters(Dictionary& parameters, int button_in
 
 void Context::GenerateKeyModifierEventParameters(Dictionary& parameters, int key_modifier_state)
 {
-	static const String property_names[] = {"ctrl_key", "shift_key", "alt_key", "meta_key", "caps_lock_key", "num_lock_key", "scroll_lock_key"};
+	static constexpr const char* property_names[] = {"ctrl_key", "shift_key", "alt_key", "meta_key", "caps_lock_key", "num_lock_key", "scroll_lock_key"};
 
 	for (int i = 0; i < 7; i++)
 		parameters[property_names[i]] = (int)((key_modifier_state & (1 << i)) > 0);
