@@ -12,7 +12,10 @@
 
 	#include <CoreFoundation/CoreFoundation.h>
 	#include <dirent.h>
+	#include <limits.h>
+	#include <stdlib.h>
 	#include <string.h>
+	#include <sys/stat.h>
 
 #elif defined RMLUI_PLATFORM_UNIX
 
@@ -86,25 +89,75 @@ Rml::String PlatformExtensions::FindSamplesRoot()
 
 #elif defined RMLUI_PLATFORM_MACOSX
 
-	Rml::String path = "../Samples/";
+	Rml::String executable_directory_path;
+	if (CFBundleRef bundle = CFBundleGetMainBundle())
+	{
+		if (CFURLRef executable_url = CFBundleCopyExecutableURL(bundle))
+		{
+			if (CFStringRef executable_posix_file_name = CFURLCopyFileSystemPath(executable_url, kCFURLPOSIXPathStyle))
+			{
+				const CFIndex max_length = CFStringGetMaximumSizeOfFileSystemRepresentation(executable_posix_file_name);
+				if (max_length > 0)
+				{
+					Rml::Vector<char> executable_file_name(static_cast<size_t>(max_length), '\0');
+					if (CFStringGetFileSystemRepresentation(executable_posix_file_name, executable_file_name.data(), max_length))
+					{
+						executable_directory_path = Rml::String(executable_file_name.data());
+						const size_t last_slash = executable_directory_path.rfind('/');
+						if (last_slash != Rml::String::npos)
+							executable_directory_path.resize(last_slash + 1);
+						else
+							executable_directory_path.clear();
+					}
+				}
+				CFRelease(executable_posix_file_name);
+			}
+			CFRelease(executable_url);
+		}
+	}
 
-	// Find the location of the executable.
-	CFBundleRef bundle = CFBundleGetMainBundle();
-	CFURLRef executable_url = CFBundleCopyExecutableURL(bundle);
-	CFStringRef executable_posix_file_name = CFURLCopyFileSystemPath(executable_url, kCFURLPOSIXPathStyle);
-	CFIndex max_length = CFStringGetMaximumSizeOfFileSystemRepresentation(executable_posix_file_name);
-	char* executable_file_name = new char[max_length];
-	if (!CFStringGetFileSystemRepresentation(executable_posix_file_name, executable_file_name, max_length))
-		executable_file_name[0] = 0;
+	const char* lookup_file = "assets/rml.rcss";
+	const char* candidate_paths[] = {
+		"./",
+		"Samples/",
+		"../",
+		"../Samples/",
+		"../share/Samples/",
+		"../../Samples/",
+		"../../../Samples/",
+		"../../../../Samples/",
+	};
 
-	Rml::String executable_path = Rml::String(executable_file_name);
-	executable_path = executable_path.substr(0, executable_path.rfind("/") + 1);
+	auto isRegularFile = [](const Rml::String& path) -> bool {
+		struct stat sb;
+		return stat(path.c_str(), &sb) == 0 && S_ISREG(sb.st_mode);
+	};
+	auto GetAbsoluteFilePath = [](const Rml::String& path) -> Rml::String {
+		char path_buffer[PATH_MAX + 1];
+		const char* absolute_path = realpath(path.c_str(), path_buffer);
+		if (!absolute_path)
+		{
+			Rml::Log::Message(Rml::Log::LT_ERROR, "Failed to canonicalize the path to the samples root: %s", path.c_str());
+			return {};
+		}
+		return Rml::String(absolute_path) + '/';
+	};
 
-	delete[] executable_file_name;
-	CFRelease(executable_posix_file_name);
-	CFRelease(executable_url);
+	for (const Rml::String relative_target_path : candidate_paths)
+	{
+		if (!executable_directory_path.empty())
+		{
+			const Rml::String absolute_target_path = executable_directory_path + relative_target_path;
+			if (isRegularFile(absolute_target_path + lookup_file))
+				return GetAbsoluteFilePath(absolute_target_path);
+		}
 
-	return executable_path + "../../../" + path;
+		if (isRegularFile(relative_target_path + lookup_file))
+			return GetAbsoluteFilePath(relative_target_path);
+	}
+
+	Rml::Log::Message(Rml::Log::LT_ERROR, "Failed to find the path to the samples root");
+	return Rml::String();
 
 #elif defined RMLUI_PLATFORM_EMSCRIPTEN
 
