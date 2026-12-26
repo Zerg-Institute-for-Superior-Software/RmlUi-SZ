@@ -196,3 +196,20 @@ TEST_CASE("url.join")
 
 	Rml::SetSystemInterface(old_system_interface);
 }
+
+TEST_CASE("url.malformed_query_and_percent_encoding")
+{
+	URL url;
+	REQUIRE(url.SetURL("http://example.com/path?=&&a=1&b=%&c=%41"));
+	const URL::Parameters& params = url.GetParameters();
+	CHECK(params.find("a") != params.end());
+	CHECK(params.at("a") == "1");
+	CHECK(params.find("c") != params.end());
+	CHECK(params.at("c") == "A");
+
+	// Non-ASCII bytes must encode without signed-char sign-extension corruption.
+	URL encoded;
+	REQUIRE(encoded.SetURL("http://example.com/p"));
+	encoded.SetParameter("k", String("\xC3\xA9"));
+	CHECK(encoded.GetQueryString() == "k=%C3%A9");
+}

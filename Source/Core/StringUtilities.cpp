@@ -158,58 +158,59 @@ String StringUtilities::DecodeRml(const String& s)
 {
 	String result;
 	result.reserve(s.size());
-	for (size_t i = 0; i < s.size();)
+	const size_t size = s.size();
+	for (size_t i = 0; i < size;)
 	{
 		if (s[i] == '&')
 		{
-			if (s[i + 1] == 'l' && s[i + 2] == 't' && s[i + 3] == ';')
+			if (i + 3 < size && s[i + 1] == 'l' && s[i + 2] == 't' && s[i + 3] == ';')
 			{
 				result += "<";
 				i += 4;
 				continue;
 			}
-			else if (s[i + 1] == 'g' && s[i + 2] == 't' && s[i + 3] == ';')
+			else if (i + 3 < size && s[i + 1] == 'g' && s[i + 2] == 't' && s[i + 3] == ';')
 			{
 				result += ">";
 				i += 4;
 				continue;
 			}
-			else if (s[i + 1] == 'a' && s[i + 2] == 'm' && s[i + 3] == 'p' && s[i + 4] == ';')
+			else if (i + 4 < size && s[i + 1] == 'a' && s[i + 2] == 'm' && s[i + 3] == 'p' && s[i + 4] == ';')
 			{
 				result += "&";
 				i += 5;
 				continue;
 			}
-			else if (s[i + 1] == 'q' && s[i + 2] == 'u' && s[i + 3] == 'o' && s[i + 4] == 't' && s[i + 5] == ';')
+			else if (i + 5 < size && s[i + 1] == 'q' && s[i + 2] == 'u' && s[i + 3] == 'o' && s[i + 4] == 't' && s[i + 5] == ';')
 			{
 				result += "\"";
 				i += 6;
 				continue;
 			}
-			else if (s[i + 1] == '#')
+			else if (i + 2 < size && s[i + 1] == '#')
 			{
 				size_t start = i + 2;
 				if (s[i + 2] == 'x')
 				{
 					start++;
 					size_t j = 0;
-					for (; j < 8; j++)
+					for (; j < 8 && start + j < size; j++)
 					{
 						const auto& c = s[start + j];
 						if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
 							break;
 					}
 
-					if (j > 0 && s[start + j] == ';')
+					if (j > 0 && start + j < size && s[start + j] == ';')
 					{
 						String tmp = s.substr(start, j);
 						const char* begin = tmp.c_str();
-						char* end;
+						char* end = nullptr;
 						unsigned long code_point = strtoul(begin, &end, 16);
-						if (code_point != 0 && code_point != ULONG_MAX)
+						if (code_point != 0 && code_point <= 0x10FFFF)
 						{
 							result += ToUTF8(static_cast<Character>(code_point));
-							i = start + (end - begin) + 1;
+							i = start + size_t(end - begin) + 1;
 							continue;
 						}
 					}
@@ -217,23 +218,23 @@ String StringUtilities::DecodeRml(const String& s)
 				else
 				{
 					size_t j = 0;
-					for (; j < 8; j++)
+					for (; j < 8 && start + j < size; j++)
 					{
 						const auto& c = s[start + j];
 						if (!(c >= '0' && c <= '9'))
 							break;
 					}
 
-					if (j > 0 && s[start + j] == ';')
+					if (j > 0 && start + j < size && s[start + j] == ';')
 					{
 						String tmp = s.substr(start, j);
 						const char* begin = tmp.c_str();
-						char* end;
+						char* end = nullptr;
 						unsigned long code_point = strtoul(begin, &end, 10);
-						if (code_point != 0 && code_point != ULONG_MAX)
+						if (code_point != 0 && code_point <= 0x10FFFF)
 						{
 							result += ToUTF8(static_cast<Character>(code_point));
-							i = start + (end - begin) + 1;
+							i = start + size_t(end - begin) + 1;
 							continue;
 						}
 					}

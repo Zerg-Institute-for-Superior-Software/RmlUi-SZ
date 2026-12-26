@@ -1,0 +1,94 @@
+name: 'RmlUi-SZ Nightly Fuzzing'
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      max_total_time:
+        description: 'Maximum fuzzing seconds per target'
+        required: false
+        default: '60'
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  libfuzzer:
+    name: 'Nightly libFuzzer + ASan/UBSan (Linux Clang)'
+    timeout-minutes: 60
+    runs-on: 'ubuntu-latest'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: 'Install Clang and Ninja'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ccache \
+            clang \
+            ninja-build
+      - name: 'Restore ccache'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: nightly-fuzz-linux-clang-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            nightly-fuzz-linux-clang-
+      - name: 'Configure ccache'
+        run: |
+          echo "CCACHE_DIR=${{ runner.temp }}/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=300M" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPRESS=1" >> "$GITHUB_ENV"
+          ccache -z || true
+      - name: 'Configure libFuzzer + ASan + UBSan build'
+        env:
+          CC: 'clang'
+          CXX: 'clang++'
+        run: |
+          cmake -S . -B Build-fuzz -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DRMLUI_FONT_ENGINE=none \
+            -DRMLUI_FUZZERS=ON \
+            -DRMLUI_FUZZERS_LIBFUZZER=ON \
+            -DRMLUI_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+      - name: 'Build all libFuzzer targets'
+        run: |
+          cmake --build Build-fuzz --target rmlui-fuzzers --parallel
+      - name: 'Save ccache'
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: nightly-fuzz-linux-clang-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: 'Run coverage-guided libFuzzer campaign'
+        env:
+          ASAN_OPTIONS: 'halt_on_error=1:detect_leaks=0'
+          UBSAN_OPTIONS: 'print_stacktrace=1:halt_on_error=1'
+          FUZZ_TIME: ${{ inputs.max_total_time || '60' }}
+        run: |
+          set -euo pipefail
+          for target in rml_xml rcss_stylesheet data_expression url_utf8 tga_loader; do
+            echo "=== Fuzzing fuzz_${target} for ${FUZZ_TIME}s ==="
+            work_dir="Build-fuzz/work_corpus/${target}"
+            artifact_dir="Build-fuzz/artifacts/${target}"
+            mkdir -p "${work_dir}" "${artifact_dir}"
+            "./Build-fuzz/fuzz_${target}" \
+              -max_total_time="${FUZZ_TIME}" \
+              -rss_limit_mb=2048 \
+              -artifact_prefix="${artifact_dir}/" \
+              "${work_dir}" \
+              "Tests/Fuzz/corpus/${target}"
+          done

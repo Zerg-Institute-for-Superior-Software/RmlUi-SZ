@@ -1,0 +1,1 @@
+div#root { decorator: horizontal-gradient(#112233 #445566); filter: blur(2px) drop-shadow(1px 2px 3px #000); box-shadow: 2px 2px 4px rgba(0,0,0,128); }

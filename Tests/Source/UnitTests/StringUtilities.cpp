@@ -169,3 +169,20 @@ TEST_CASE("FormatString")
 		CHECK(length == string_size);
 	}
 }
+
+TEST_CASE("StringUtilities::DecodeRml.truncated_entities")
+{
+	using namespace Rml::StringUtilities;
+
+	CHECK(DecodeRml("&lt;&gt;&amp;&quot;&#65;&#x42;") == "<>&\"AB");
+	CHECK(DecodeRml("&") == "&");
+	CHECK(DecodeRml("&l") == "&l");
+	CHECK(DecodeRml("&lt") == "&lt");
+	CHECK(DecodeRml("&am") == "&am");
+	CHECK(DecodeRml("&quo") == "&quo");
+	CHECK(DecodeRml("&#") == "&#");
+	CHECK(DecodeRml("&#x") == "&#x");
+	CHECK(DecodeRml("&#x12") == "&#x12");
+	CHECK(DecodeRml("&#12345678") == "&#12345678");
+	CHECK(DecodeRml("&#xFFFFFFFF;") == "&#xFFFFFFFF;");
+}

@@ -80,6 +80,9 @@ option(RMLUI_COMPILER_OPTIONS "Enable recommended compiler-specific options for 
 option(RMLUI_WARNINGS_AS_ERRORS "Treat compiler warnings as errors." OFF)
 mark_as_advanced(RMLUI_WARNINGS_AS_ERRORS)
 
+option(RMLUI_FUZZERS "Build fuzzing targets under Tests/Fuzz." OFF)
+option(RMLUI_FUZZERS_LIBFUZZER "Link fuzz targets against libFuzzer (-fsanitize=fuzzer) instead of the standalone smoke runner." OFF)
+
 option(RMLUI_TRACY_PROFILING "Enable profiling with Tracy. Source files can optionally be placed in `Dependencies/tracy`." OFF)
 if(RMLUI_TRACY_PROFILING)
 	option(RMLUI_TRACY_MEMORY_PROFILING "Overload global operator new/delete to track memory allocations in Tracy." ON)
@@ -138,6 +141,10 @@ add_subdirectory("Samples")
 
 if(RMLUI_TESTS)
 	add_subdirectory("Tests")
+endif()
+
+if(RMLUI_FUZZERS)
+	add_subdirectory("Tests/Fuzz")
 endif()
 
 # Add an interface library to include all sub-libraries.

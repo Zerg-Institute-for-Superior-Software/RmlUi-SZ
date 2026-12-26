@@ -113,7 +113,7 @@ jobs:
           cmake --build Build --target rmlui_unit_tests rmlui_sz_bench --parallel
       - name: 'Run RmlUi-SZ unit tests'
         run: |
-          ctest --test-dir Build -E 'rmlui_benchmarks' --timeout 60 --output-on-failure -j 4
+          ctest --test-dir Build -E 'rmlui_benchmarks' --no-tests=error --timeout 60 --output-on-failure -j 4
       - name: 'Run RmlUi-SZ benchmark smoke gate'
         run: |
           exe=./Build/rmlui_sz_bench
@@ -147,14 +147,15 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DBUILD_SHARED_LIBS=OFF \
             -DBUILD_TESTING=ON \
+            -DRMLUI_FUZZERS=ON \
             -DRMLUI_BACKEND=GLFW_GL3 \
             -DRMLUI_WARNINGS_AS_ERRORS=ON \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
-      - name: 'Build unit tests and benchmark harness under sanitizers'
+      - name: 'Build unit tests, benchmark harness, and fuzz smoke targets under sanitizers'
         run: |
-          cmake --build Build-san --target rmlui_unit_tests rmlui_sz_bench --parallel
+          cmake --build Build-san --target rmlui_unit_tests rmlui_sz_bench rmlui-fuzzers --parallel
       - name: 'Run unit tests under ASan+UBSan+LSan'
         env:
           ASAN_OPTIONS: 'detect_leaks=1:abort_on_error=1'
@@ -162,6 +163,12 @@ jobs:
           LSAN_OPTIONS: 'suppressions=${{ github.workspace }}/Utilities/lsan.supp:print_suppressions=1'
         run: |
           ./Build-san/rmlui_unit_tests
+      - name: 'Run fuzz smoke suite under ASan+UBSan+LSan'
+        env:
+          ASAN_OPTIONS: 'detect_leaks=1:abort_on_error=1'
+          UBSAN_OPTIONS: 'print_stacktrace=1:halt_on_error=1'
+        run: |
+          ctest --test-dir Build-san -R '^fuzz/' --no-tests=error --output-on-failure -j 4
       - name: 'Run benchmark smoke gate under ASan+UBSan+LSan'
         env:
           ASAN_OPTIONS: 'detect_leaks=1:abort_on_error=1'

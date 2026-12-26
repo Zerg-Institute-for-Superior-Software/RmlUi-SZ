@@ -162,9 +162,11 @@ bool URL::SetURL(const String& _url)
 			// Split into key and value
 			StringList key_value;
 			StringUtilities::ExpandString(key_value, parameter_list[i], '=');
+			if (key_value.empty())
+				continue;
 
 			key_value[0] = UrlDecode(key_value[0]);
-			if (key_value.size() == 2)
+			if (key_value.size() >= 2)
 				this->parameters[key_value[0]] = UrlDecode(key_value[1]);
 			else
 				this->parameters[key_value[0]] = "";
@@ -434,7 +436,6 @@ void URL::ConstructURL() const
 		}
 		url += "@";
 	}
-	RMLUI_ASSERTMSG(password.empty() || (!password.empty() && !login.empty()), "Can't have a password without a login!");
 
 	// Append the host.
 	url += host;
@@ -442,9 +443,8 @@ void URL::ConstructURL() const
 	// Only check ports if there is some host/protocol part
 	if (!url.empty())
 	{
-		if (port > 0)
+		if (port > 0 && !host.empty())
 		{
-			RMLUI_ASSERTMSG(!host.empty(), "Can't have a port without a host!");
 			constexpr size_t port_buffer_size = 16;
 			char port_string[port_buffer_size];
 			snprintf(port_string, port_buffer_size, ":%d/", port);
@@ -498,7 +498,7 @@ String URL::UrlEncode(const String& value)
 			encoded += c;
 		else
 		{
-			snprintf(hex, hex_buffer_size, "%%%02X", c);
+			snprintf(hex, hex_buffer_size, "%%%02X", static_cast<unsigned char>(c));
 			encoded += hex;
 		}
 	}
@@ -521,16 +521,16 @@ String URL::UrlDecode(const String& value)
 		{
 			decoded += ' ';
 		}
-		else if (c == '%')
+		else if (c == '%' && i + 1 < value_len)
 		{
-			char* endp;
+			char* endp = nullptr;
 			String t = value.substr(i + 1, 2);
-			int ch = strtol(t.c_str(), &endp, 16);
-			if (*endp == '\0')
+			unsigned long ch = strtoul(t.c_str(), &endp, 16);
+			if (endp != t.c_str() && *endp == '\0')
 				decoded += char(ch);
 			else
 				decoded += t;
-			i += 2;
+			i += t.size();
 		}
 		else
 		{
