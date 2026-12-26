@@ -144,6 +144,10 @@ public:
 		std::optional<PropertyDictionary>& block_substituted_shorthands, SmallUnorderedSet<String>& variable_dependencies,
 		Property& property_storage);
 
+	/// Records custom property names referenced by this element's active @keyframes declarations so updating
+	/// those variables dirties PropertyId::Animation on future style computations.
+	void SetAnimationVariableDependencies(SmallUnorderedSet<String> dependencies);
+
 	/// Turns the local and inherited properties into computed values for this element. These values can in turn be used during the layout procedure.
 	/// Must be called in correct order, always parent before its children.
 	PropertyIdSet ComputeValues(Style::ComputedValues& values, const Style::ComputedValues* parent_values,
@@ -167,6 +171,7 @@ private:
 		Element* element;
 		const ElementDefinition* definition;
 		const PropertyDictionary& inline_properties;
+		const PropertyDictionary* keyframe_block_properties = nullptr;
 	};
 	struct DirtyPropertiesRef {
 		PropertyIdSet& properties;
@@ -211,7 +216,7 @@ private:
 		std::optional<PropertyDictionary>& substituted_shorthands, SmallUnorderedSet<String>& variable_dependencies, Property& property_storage);
 
 	static void ExpandVarShorthands(PropertyDictionary& out_substituted_shorthands, const PropertySources& sources,
-		std::optional<DirtyPropertiesRef> dirty_properties);
+		std::optional<DirtyPropertiesRef> dirty_properties, SmallUnorderedSet<String>* out_variable_dependencies = nullptr);
 
 	static void TransitionPropertyChanges(const PropertySources& sources, PropertyIdSet& changed_properties, const ElementDefinition* new_definition);
 
@@ -233,6 +238,8 @@ private:
 	PropertyIdSet dirty_properties;
 	UnorderedSet<String> dirty_variables;
 	UnorderedSet<ShorthandId> dirty_var_shorthands;
+	// Custom properties referenced by active @keyframes declarations; lazily allocated only when used.
+	UniquePtr<SmallUnorderedSet<String>> animation_variable_dependencies;
 };
 
 } // namespace Rml

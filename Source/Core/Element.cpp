@@ -2875,6 +2875,8 @@ void Element::HandleAnimationProperty()
 				animations.erase(it_remove, animations.end());
 			}
 
+			SmallUnorderedSet<String> all_variable_dependencies;
+
 			// Start animations
 			if (animation_list)
 			{
@@ -2898,8 +2900,11 @@ void Element::HandleAnimationProperty()
 								substituted_shorthands_cache.reset();
 								previous_block_index = block_index;
 							}
-							return meta->style.ResolveKeyFrameProperty(id, property, blocks[block_index].properties, substituted_shorthands_cache,
-								variable_dependencies, property_storage);
+							const Property* resolved = meta->style.ResolveKeyFrameProperty(id, property, blocks[block_index].properties,
+								substituted_shorthands_cache, variable_dependencies, property_storage);
+							for (const String& var_name : variable_dependencies)
+								all_variable_dependencies.insert(var_name);
+							return resolved;
 						};
 
 						const bool has_from_key = (blocks.front().normalized_time == 0);
@@ -2936,6 +2941,12 @@ void Element::HandleAnimationProperty()
 					}
 				}
 			}
+
+			meta->style.SetAnimationVariableDependencies(std::move(all_variable_dependencies));
+		}
+		else
+		{
+			meta->style.SetAnimationVariableDependencies({});
 		}
 	}
 }

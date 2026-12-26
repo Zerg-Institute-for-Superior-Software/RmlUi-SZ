@@ -527,6 +527,8 @@ public:
 		RMLUI_ASSERT((size_t)id < (size_t)Enum::Count);
 		return ids[size_t(id)];
 	}
+	auto begin() { return ids.begin(); }
+	auto end() { return ids.end(); }
 	auto begin() const { return ids.begin(); }
 	auto end() const { return ids.end(); }
 
@@ -554,6 +556,11 @@ struct ProgramData {
 static bool CreateShader(ID3DBlob*& out_shader_dxil, ShaderType shader_type, const char* code_string, const size_t code_length)
 {
 	RMLUI_ASSERT(shader_type == ShaderType::Vertex || shader_type == ShaderType::Fragment);
+	if ((shader_type != ShaderType::Vertex && shader_type != ShaderType::Fragment) || !code_string || code_length == 0)
+	{
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "Invalid input supplied to D3DCompile.");
+		return false;
+	}
 
 #ifdef RMLUI_DX_DEBUG
 	static const UINT default_shader_flags = D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
@@ -561,22 +568,21 @@ static bool CreateShader(ID3DBlob*& out_shader_dxil, ShaderType shader_type, con
 	static const UINT default_shader_flags = 0;
 #endif
 
-	// Compile shader
 	ID3DBlob* p_error_buff = nullptr;
-
 	HRESULT result = D3DCompile(code_string, code_length, nullptr, nullptr, nullptr, shader_type == ShaderType::Vertex ? "VSMain" : "PSMain",
 		shader_type == ShaderType::Vertex ? "vs_5_0" : "ps_5_0", default_shader_flags, 0, &out_shader_dxil, &p_error_buff);
-	RMLUI_DX_ASSERTMSG(result, "failed to D3DCompile");
-#ifdef RMLUI_DX_DEBUG
-	if (FAILED(result))
+
+	if (FAILED(result) || !out_shader_dxil)
 	{
-		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "failed to compile shader: %s", (char*)p_error_buff->GetBufferPointer());
+		const void* compiler_output = p_error_buff ? p_error_buff->GetBufferPointer() : nullptr;
+		const char* compiler_message = compiler_output ? static_cast<const char*>(compiler_output) : "No compiler diagnostic was supplied.";
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "D3DCompile failed (0x%08lx): %s", static_cast<unsigned long>(result), compiler_message);
+		Dx11CleanupResourceIfCreated(p_error_buff);
+		Dx11CleanupResourceIfCreated(out_shader_dxil);
 		return false;
 	}
-#endif
 
 	Dx11CleanupResourceIfCreated(p_error_buff);
-
 	return true;
 }
 
@@ -584,25 +590,28 @@ static bool CreateProgram(ID3D11Device* p_device, ShaderProgram& out_program, ID
 {
 	RMLUI_ASSERT(vertex_shader);
 	RMLUI_ASSERT(fragment_shader);
+	if (!p_device || !vertex_shader || !fragment_shader)
+	{
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "CreateProgram received an invalid device or shader blob.");
+		return false;
+	}
 
 	HRESULT result =
 		p_device->CreateVertexShader(vertex_shader->GetBufferPointer(), vertex_shader->GetBufferSize(), nullptr, &out_program.vertex_shader);
-	RMLUI_DX_ASSERTMSG(result, "failed to CreateVertexShader");
-	if (FAILED(result))
+	if (FAILED(result) || !out_program.vertex_shader)
 	{
-#ifdef RMLUI_DX_DEBUG
-		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "failed to create vertex shader: %d", result);
-#endif
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "CreateVertexShader failed (%d).", result);
+		Dx11CleanupResourceIfCreated(out_program.vertex_shader);
+		Dx11CleanupResourceIfCreated(out_program.pixel_shader);
 		return false;
 	}
 
 	result = p_device->CreatePixelShader(fragment_shader->GetBufferPointer(), fragment_shader->GetBufferSize(), nullptr, &out_program.pixel_shader);
-	RMLUI_DX_ASSERTMSG(result, "failed to CreatePixelShader");
-	if (FAILED(result))
+	if (FAILED(result) || !out_program.pixel_shader)
 	{
-#ifdef RMLUI_DX_DEBUG
-		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "failed to create pixel shader: %d", result);
-#endif
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "CreatePixelShader failed (%d).", result);
+		Dx11CleanupResourceIfCreated(out_program.vertex_shader);
+		Dx11CleanupResourceIfCreated(out_program.pixel_shader);
 		return false;
 	}
 
@@ -623,9 +632,26 @@ enum class RenderTargetAttachment { None, Depth, DepthStencil };
 static bool CreateRenderTarget(ID3D11Device* p_device, RenderTargetData& out_rt, int width, int height, int samples,
 	RenderTargetAttachment attachment, ID3D11DepthStencilView* shared_depth_stencil_buffer)
 {
-	// Generate render target
+	if (!p_device)
+	{
+		Rml::Log::Message(Rml::Log::LT_ERROR, "CreateRenderTarget received a null D3D11 device.");
+		return false;
+	}
+
+	// Keep all resources local until the complete target has been created so every failure path releases acquired resources.
+	ID3D11Texture2D* rt_texture = nullptr;
+	ID3D11RenderTargetView* render_target_view = nullptr;
+	ID3D11ShaderResourceView* render_target_shader_resource_view = nullptr;
+	ID3D11DepthStencilView* depth_stencil_view = nullptr;
+
+	auto cleanup_partial = [&]() {
+		Dx11CleanupResourceIfCreated(depth_stencil_view);
+		Dx11CleanupResourceIfCreated(render_target_shader_resource_view);
+		Dx11CleanupResourceIfCreated(render_target_view);
+		Dx11CleanupResourceIfCreated(rt_texture);
+	};
+
 	D3D11_TEXTURE2D_DESC texture_desc = {};
-	ZeroMemory(&texture_desc, sizeof(D3D11_TEXTURE2D_DESC));
 	texture_desc.Width = width;
 	texture_desc.Height = height;
 	texture_desc.MipLevels = 1;
@@ -635,61 +661,51 @@ static bool CreateRenderTarget(ID3D11Device* p_device, RenderTargetData& out_rt,
 	texture_desc.SampleDesc.Quality = (samples > 1) ? D3D11_STANDARD_MULTISAMPLE_PATTERN : 0;
 	texture_desc.Usage = D3D11_USAGE_DEFAULT;
 	texture_desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-	texture_desc.CPUAccessFlags = 0;
-	texture_desc.MiscFlags = 0;
 
-	ID3D11Texture2D* rt_texture = nullptr;
 	HRESULT result = p_device->CreateTexture2D(&texture_desc, nullptr, &rt_texture);
-	RMLUI_DX_ASSERTMSG(result, "failed to CreateTexture2D");
-	if (FAILED(result))
+	if (FAILED(result) || !rt_texture)
 	{
-		Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateTexture2D (%d)", result);
+		Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateTexture2D failed (%d).", result);
+		cleanup_partial();
 		return false;
 	}
 
 	D3D11_RENDER_TARGET_VIEW_DESC render_target_view_desc = {};
 	render_target_view_desc.Format = texture_desc.Format;
-	render_target_view_desc.ViewDimension = samples > 0 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+	render_target_view_desc.ViewDimension = (samples > 1) ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
 	render_target_view_desc.Texture2D.MipSlice = 0;
 
-	ID3D11RenderTargetView* render_target_view = nullptr;
 	result = p_device->CreateRenderTargetView(rt_texture, &render_target_view_desc, &render_target_view);
-	RMLUI_DX_ASSERTMSG(result, "failed to CreateRenderTargetView");
-	if (FAILED(result))
+	if (FAILED(result) || !render_target_view)
 	{
-		Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateRenderTargetView (%d)", result);
+		Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateRenderTargetView failed (%d).", result);
+		cleanup_partial();
 		return false;
 	}
 
 	D3D11_SHADER_RESOURCE_VIEW_DESC render_target_shader_resource_view_desc = {};
 	render_target_shader_resource_view_desc.Format = texture_desc.Format;
-	render_target_shader_resource_view_desc.ViewDimension = samples > 0 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
+	render_target_shader_resource_view_desc.ViewDimension = (samples > 1) ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
 	render_target_shader_resource_view_desc.Texture2D.MostDetailedMip = 0;
 	render_target_shader_resource_view_desc.Texture2D.MipLevels = 1;
 
-	ID3D11ShaderResourceView* render_target_shader_resource_view = nullptr;
 	result = p_device->CreateShaderResourceView(rt_texture, &render_target_shader_resource_view_desc, &render_target_shader_resource_view);
-	RMLUI_DX_ASSERTMSG(result, "failed to CreateShaderResourceView");
-	if (FAILED(result))
+	if (FAILED(result) || !render_target_shader_resource_view)
 	{
-		Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateShaderResourceView (%d)", result);
+		Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateShaderResourceView failed (%d).", result);
+		cleanup_partial();
 		return false;
 	}
-
-	// Generate stencil buffer if necessary
-	ID3D11DepthStencilView* depth_stencil_view = nullptr;
 
 	if (attachment != RenderTargetAttachment::None)
 	{
 		if (shared_depth_stencil_buffer)
 		{
-			// Share the depth/stencil buffer
 			depth_stencil_view = shared_depth_stencil_buffer;
-			depth_stencil_view->AddRef(); // Increase reference count since we're sharing it
+			depth_stencil_view->AddRef();
 		}
 		else
 		{
-			// Create a new depth/stencil buffer
 			D3D11_TEXTURE2D_DESC depth_desc = {};
 			depth_desc.Width = width;
 			depth_desc.Height = height;
@@ -700,33 +716,30 @@ static bool CreateRenderTarget(ID3D11Device* p_device, RenderTargetData& out_rt,
 			depth_desc.SampleDesc = texture_desc.SampleDesc;
 			depth_desc.Usage = D3D11_USAGE_DEFAULT;
 			depth_desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-			depth_desc.CPUAccessFlags = 0;
-			depth_desc.MiscFlags = 0;
 
 			ID3D11Texture2D* depth_stencil_texture = nullptr;
 			result = p_device->CreateTexture2D(&depth_desc, nullptr, &depth_stencil_texture);
-			RMLUI_DX_ASSERTMSG(result, "failed to CreateTexture2D");
-			if (FAILED(result))
+			if (FAILED(result) || !depth_stencil_texture)
 			{
-				Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateTexture2D (%d)", result);
+				Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateTexture2D (depth) failed (%d).", result);
+				Dx11CleanupResourceIfCreated(depth_stencil_texture);
+				cleanup_partial();
 				return false;
 			}
 
-			D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
-			dsvDesc.Format = depth_desc.Format;
-			dsvDesc.ViewDimension = (samples > 0) ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
-			dsvDesc.Texture2D.MipSlice = 0;
+			D3D11_DEPTH_STENCIL_VIEW_DESC dsv_desc = {};
+			dsv_desc.Format = depth_desc.Format;
+			dsv_desc.ViewDimension = (samples > 1) ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
+			dsv_desc.Texture2D.MipSlice = 0;
 
-			result = p_device->CreateDepthStencilView(depth_stencil_texture, &dsvDesc, &depth_stencil_view);
-			RMLUI_DX_ASSERTMSG(result, "failed to CreateDepthStencilView");
-			if (FAILED(result))
+			result = p_device->CreateDepthStencilView(depth_stencil_texture, &dsv_desc, &depth_stencil_view);
+			Dx11CleanupResourceIfCreated(depth_stencil_texture);
+			if (FAILED(result) || !depth_stencil_view)
 			{
-				depth_stencil_texture->Release();
-				Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateDepthStencilView (%d)", result);
+				Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateDepthStencilView failed (%d).", result);
+				cleanup_partial();
 				return false;
 			}
-
-			depth_stencil_texture->Release();
 		}
 	}
 
@@ -737,7 +750,7 @@ static bool CreateRenderTarget(ID3D11Device* p_device, RenderTargetData& out_rt,
 	out_rt.render_target_texture = rt_texture;
 	out_rt.render_target_shader_resource_view = render_target_shader_resource_view;
 	out_rt.depth_stencil_view = depth_stencil_view;
-	out_rt.owns_depth_stencil_buffer = shared_depth_stencil_buffer != nullptr;
+	out_rt.owns_depth_stencil_buffer = (attachment != RenderTargetAttachment::None && shared_depth_stencil_buffer == nullptr);
 
 	return true;
 }
@@ -761,14 +774,24 @@ static inline void BindRenderTarget(ID3D11DeviceContext* context, const RenderTa
 	context->OMSetRenderTargets(1, &rt.render_target_view, rt.depth_stencil_view);
 }
 
+static void DestroyShaders(ProgramData& data);
+
 static bool CreateShaders(ID3D11Device* p_device, ProgramData& data)
 {
 	RMLUI_ASSERT(std::all_of(data.vert_shaders.begin(), data.vert_shaders.end(), [](auto&& value) { return value == nullptr; }));
 	RMLUI_ASSERT(std::all_of(data.frag_shaders.begin(), data.frag_shaders.end(), [](auto&& value) { return value == nullptr; }));
 	RMLUI_ASSERT(std::all_of(data.programs.begin(), data.programs.end(),
 		[](const ShaderProgram& value) { return value.vertex_shader == nullptr || value.pixel_shader == nullptr; }));
-	auto ReportError = [](const char* type, const char* name) {
-		Rml::Log::Message(Rml::Log::LT_ERROR, "Could not create shader %s: '%s'.", type, name);
+
+	if (!p_device)
+	{
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "CreateShaders received a null D3D11 device.");
+		return false;
+	}
+
+	auto ReportError = [&](const char* type, const char* name) {
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "Could not create shader %s: '%s'.", type, name);
+		DestroyShaders(data);
 		return false;
 	};
 
@@ -793,20 +816,20 @@ static bool CreateShaders(ID3D11Device* p_device, ProgramData& data)
 	return true;
 }
 
-static void DestroyShaders(const ProgramData& data)
+static void DestroyShaders(ProgramData& data)
 {
-	for (ShaderProgram programs : data.programs)
+	for (ShaderProgram& programs : data.programs)
 	{
 		Dx11CleanupResourceIfCreated(programs.vertex_shader);
 		Dx11CleanupResourceIfCreated(programs.pixel_shader);
 	}
 
-	for (ID3DBlob* shader_blob : data.vert_shaders)
+	for (ID3DBlob*& shader_blob : data.vert_shaders)
 	{
 		Dx11CleanupResourceIfCreated(shader_blob);
 	}
 
-	for (ID3DBlob* shader_blob : data.frag_shaders)
+	for (ID3DBlob*& shader_blob : data.frag_shaders)
 	{
 		Dx11CleanupResourceIfCreated(shader_blob);
 	}
@@ -816,19 +839,40 @@ static void DestroyShaders(const ProgramData& data)
 
 RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 {
-	RMLUI_ASSERTMSG(p_d3d_device, "p_d3d_device cannot be nullptr!");
+	if (!p_d3d_device)
+	{
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "RenderInterface_DX11 received a null D3D11 device.");
+		return;
+	}
 
-	// Assign D3D resources
 	m_d3d_device = p_d3d_device;
 	m_d3d_device->AddRef();
-	m_d3d_device->QueryInterface(__uuidof(ID3D11Device1), (void**)&m_d3d_device_1);
+
+	HRESULT device_result = m_d3d_device->QueryInterface(__uuidof(ID3D11Device1), (void**)&m_d3d_device_1);
+	if (FAILED(device_result) || !m_d3d_device_1)
+	{
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "QueryInterface(ID3D11Device1) failed (%d).", device_result);
+		return;
+	}
+
 	m_d3d_device_1->GetImmediateContext1(&m_d3d_context);
+	if (!m_d3d_context)
+	{
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "GetImmediateContext1 returned a null context.");
+		return;
+	}
+
 	m_render_layers.SetD3DResources(m_d3d_device);
 
 	// Pre-cache quad for blitting
 	Rml::Mesh mesh;
 	Rml::MeshUtilities::GenerateQuad(mesh, Rml::Vector2f(-1), Rml::Vector2f(2), {});
 	m_fullscreen_quad_geometry = RenderInterface_DX11::CompileGeometry(mesh.vertices, mesh.indices);
+	if (!m_fullscreen_quad_geometry)
+	{
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "Failed to compile the DX11 fullscreen quad geometry.");
+		return;
+	}
 
 	if (!m_blend_state_enable)
 	{
@@ -848,25 +892,21 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 		blend_desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 		HRESULT result = m_d3d_device->CreateBlendState(&blend_desc, &m_blend_state_enable);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateBlendState");
-#ifdef RMLUI_DX_DEBUG
-		if (FAILED(result))
+		if (FAILED(result) || !m_blend_state_enable)
 		{
 			Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateBlendState (%d)", result);
 			return;
 		}
-#endif
 
 		ZeroMemory(&blend_desc, sizeof(blend_desc));
 		blend_desc.RenderTarget[0].RenderTargetWriteMask = 0;
 		result = m_d3d_device->CreateBlendState(&blend_desc, &m_blend_state_disable_color);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateBlendState");
-#ifdef RMLUI_DX_DEBUG
-		if (FAILED(result))
+		if (FAILED(result) || !m_blend_state_disable_color)
 		{
 			Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateBlendState (%d)", result);
 			return;
 		}
-#endif
 
 		blend_desc.RenderTarget[0].BlendEnable = true;
 		blend_desc.RenderTarget[0].SrcBlend = D3D11_BLEND_BLEND_FACTOR;
@@ -878,13 +918,11 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 		blend_desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 		result = m_d3d_device->CreateBlendState(&blend_desc, &m_blend_state_color_filter);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateBlendState");
-#ifdef RMLUI_DX_DEBUG
-		if (FAILED(result))
+		if (FAILED(result) || !m_blend_state_color_filter)
 		{
 			Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateBlendState (%d)", result);
 			return;
 		}
-#endif
 	}
 
 	// Scissor regions require a rasterizer state. Cache one for scissor on and off
@@ -903,32 +941,32 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 
 		HRESULT result = m_d3d_device->CreateRasterizerState(&rasterizerDesc, &m_rasterizer_state_scissor_enabled);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateRasterizerState");
-#ifdef RMLUI_DX_DEBUG
-		if (FAILED(result))
+		if (FAILED(result) || !m_rasterizer_state_scissor_enabled)
 		{
 			Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateRasterizerState (scissor: enabled) (%d)", result);
 			return;
 		}
-#endif
 
 		rasterizerDesc.ScissorEnable = false;
 
 		result = m_d3d_device->CreateRasterizerState(&rasterizerDesc, &m_rasterizer_state_scissor_disabled);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateRasterizerState");
-#ifdef RMLUI_DX_DEBUG
-		if (FAILED(result))
+		if (FAILED(result) || !m_rasterizer_state_scissor_disabled)
 		{
 			Rml::Log::Message(Rml::Log::LT_ERROR, "ID3D11Device::CreateRasterizerState (scissor: disabled) (%d)", result);
 			return;
 		}
-#endif
 	}
 
 	// Compile and load shaders
 	auto mut_program_data = Rml::MakeUnique<Gfx::ProgramData>();
-	if (Gfx::CreateShaders(m_d3d_device, *mut_program_data))
+	if (!Gfx::CreateShaders(m_d3d_device, *mut_program_data))
+		return;
+	program_data = std::move(mut_program_data);
+	if (!program_data || !program_data->vert_shaders[VertShaderId::Main])
 	{
-		program_data = std::move(mut_program_data);
+		Rml::Log::Message(Rml::Log::Type::LT_ERROR, "Main vertex shader was not created.");
+		return;
 	}
 
 	// Create vertex layout. This will be constant to avoid copying to an intermediate struct.
@@ -944,7 +982,7 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 			m_d3d_device->CreateInputLayout(polygonLayout, numElements, program_data->vert_shaders[VertShaderId::Main]->GetBufferPointer(),
 				program_data->vert_shaders[VertShaderId::Main]->GetBufferSize(), &m_vertex_layout);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateInputLayout");
-		if (FAILED(result))
+		if (FAILED(result) || !m_vertex_layout)
 		{
 			return;
 		}
@@ -962,7 +1000,7 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 
 		HRESULT result = m_d3d_device->CreateBuffer(&cbufferDesc, nullptr, &m_shader_buffer);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateBuffer");
-		if (FAILED(result))
+		if (FAILED(result) || !m_shader_buffer)
 		{
 			return;
 		}
@@ -976,7 +1014,7 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 
 		result = m_d3d_device->CreateBuffer(&cbufferDesc, nullptr, &m_color_matrix_cbuffer);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateBuffer");
-		if (FAILED(result))
+		if (FAILED(result) || !m_color_matrix_cbuffer)
 		{
 			return;
 		}
@@ -990,7 +1028,7 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 
 		result = m_d3d_device->CreateBuffer(&cbufferDesc, nullptr, &m_blur_cbuffer);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateBuffer");
-		if (FAILED(result))
+		if (FAILED(result) || !m_blur_cbuffer)
 		{
 			return;
 		}
@@ -1004,7 +1042,7 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 
 		result = m_d3d_device->CreateBuffer(&cbufferDesc, nullptr, &m_drop_shadow_cbuffer);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateBuffer");
-		if (FAILED(result))
+		if (FAILED(result) || !m_drop_shadow_cbuffer)
 		{
 			return;
 		}
@@ -1029,7 +1067,7 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 
 		HRESULT result = m_d3d_device->CreateSamplerState(&samplerDesc, &m_sampler_state);
 		RMLUI_DX_ASSERTMSG(result, "failed to CreateSamplerState");
-		if (FAILED(result))
+		if (FAILED(result) || !m_sampler_state)
 		{
 			return;
 		}
@@ -1049,7 +1087,12 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 		desc.BackFace = desc.FrontFace;
 		desc.StencilEnable = true;
 		// Disabled
-		m_d3d_device->CreateDepthStencilState(&desc, &m_depth_stencil_state_disable);
+		HRESULT result = m_d3d_device->CreateDepthStencilState(&desc, &m_depth_stencil_state_disable);
+		if (FAILED(result) || !m_depth_stencil_state_disable)
+		{
+			Rml::Log::Message(Rml::Log::Type::LT_ERROR, "CreateDepthStencilState failed for m_depth_stencil_state_disable (%d).", result);
+			return;
+		}
 
 		desc.StencilEnable = true;
 		desc.StencilReadMask = D3D11_DEFAULT_STENCIL_READ_MASK;
@@ -1060,7 +1103,12 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 		desc.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
 		desc.BackFace = desc.FrontFace;
 		// Set and SetInverse
-		m_d3d_device->CreateDepthStencilState(&desc, &m_depth_stencil_state_stencil_set);
+		result = m_d3d_device->CreateDepthStencilState(&desc, &m_depth_stencil_state_stencil_set);
+		if (FAILED(result) || !m_depth_stencil_state_stencil_set)
+		{
+			Rml::Log::Message(Rml::Log::Type::LT_ERROR, "CreateDepthStencilState failed for m_depth_stencil_state_stencil_set (%d).", result);
+			return;
+		}
 
 		desc.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
 		desc.FrontFace.StencilPassOp = D3D11_STENCIL_OP_INCR;
@@ -1068,7 +1116,12 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 		desc.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
 		desc.BackFace = desc.FrontFace;
 		// Intersect
-		m_d3d_device->CreateDepthStencilState(&desc, &m_depth_stencil_state_stencil_intersect);
+		result = m_d3d_device->CreateDepthStencilState(&desc, &m_depth_stencil_state_stencil_intersect);
+		if (FAILED(result) || !m_depth_stencil_state_stencil_intersect)
+		{
+			Rml::Log::Message(Rml::Log::Type::LT_ERROR, "CreateDepthStencilState failed for m_depth_stencil_state_stencil_intersect (%d).", result);
+			return;
+		}
 
 		desc.StencilWriteMask = 0;
 		desc.FrontFace.StencilFunc = D3D11_COMPARISON_EQUAL;
@@ -1077,8 +1130,15 @@ RenderInterface_DX11::RenderInterface_DX11(ID3D11Device* p_d3d_device)
 		desc.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
 		desc.BackFace = desc.FrontFace;
 		// Stencil test
-		m_d3d_device->CreateDepthStencilState(&desc, &m_depth_stencil_state_stencil_test);
+		result = m_d3d_device->CreateDepthStencilState(&desc, &m_depth_stencil_state_stencil_test);
+		if (FAILED(result) || !m_depth_stencil_state_stencil_test)
+		{
+			Rml::Log::Message(Rml::Log::Type::LT_ERROR, "CreateDepthStencilState failed for m_depth_stencil_state_stencil_test (%d).", result);
+			return;
+		}
 	}
+
+	m_is_valid = true;
 }
 
 RenderInterface_DX11::~RenderInterface_DX11()

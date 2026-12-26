@@ -114,6 +114,12 @@ ElementStyle::PropertyElementPair ElementStyle::GetSpecifiedProperty(const Prope
 
 ElementStyle::PropertyElementPair ElementStyle::GetSpecifiedCustomProperty(const PropertySources& sources, const String& name)
 {
+	if (sources.keyframe_block_properties)
+	{
+		if (const Property* keyframe_property = sources.keyframe_block_properties->GetCustomProperty(name))
+			return {keyframe_property, sources.element};
+	}
+
 	if (const Property* local_property = GetLocalCustomProperty(name, sources.inline_properties, sources.definition))
 		return {local_property, sources.element};
 
@@ -214,6 +220,7 @@ ElementStyle::SubstitutionResult ElementStyle::SubstituteVariableOnce(const Prop
 	{
 		Log::Message(Log::LT_ERROR, "Invalid substitution, variable '%s' not defined. In element: %s", var_name.c_str(),
 			sources.element->GetAddress().c_str());
+		variable_dependencies.insert(std::move(var_name));
 		return SubstitutionResult::Error;
 	}
 
@@ -317,29 +324,30 @@ const Property* ElementStyle::ResolveVariables(const PropertySources& sources, c
 const Property* ElementStyle::ResolveVariablesWithShorthandExpansion(const PropertySources& sources, PropertyId id, const Property* property,
 	std::optional<PropertyDictionary>& substituted_shorthands, SmallUnorderedSet<String>& variable_dependencies, Property& property_storage)
 {
+	variable_dependencies.clear();
 	if (!property)
 		return nullptr;
 	if (property->unit != Unit::SHORTHAND_PLACEHOLDER && property->unit != Unit::VAR_EXPRESSION)
 		return property;
 	if (property->unit == Unit::SHORTHAND_PLACEHOLDER && !substituted_shorthands.has_value())
 	{
-		// Lazy-compute shorthand expansion.
+		// Lazy-compute shorthand expansion and preserve any referenced custom property dependencies.
 		substituted_shorthands.emplace();
-		ExpandVarShorthands(*substituted_shorthands, sources, std::nullopt);
+		ExpandVarShorthands(*substituted_shorthands, sources, std::nullopt, &variable_dependencies);
 	}
-	variable_dependencies.clear();
 	return ResolveVariables(sources, (substituted_shorthands ? *substituted_shorthands : element_style_data->empty_property_dictionary), id, property,
 		variable_dependencies, property_storage);
 }
 
 void ElementStyle::ExpandVarShorthands(PropertyDictionary& out_substituted_shorthands, const PropertySources& sources,
-	std::optional<DirtyPropertiesRef> dirty_properties)
+	std::optional<DirtyPropertiesRef> dirty_properties, SmallUnorderedSet<String>* out_variable_dependencies)
 {
 	out_substituted_shorthands.Clear();
 	SmallUnorderedSet<String> variable_dependencies;
 	SmallUnorderedSet<String> cycle_chain;
 
-	for (const PropertyDictionary* properties : {sources.definition ? &sources.definition->GetProperties() : nullptr, &sources.inline_properties})
+	for (const PropertyDictionary* properties :
+		{sources.definition ? &sources.definition->GetProperties() : nullptr, &sources.inline_properties, sources.keyframe_block_properties})
 	{
 		if (!properties)
 			continue;
@@ -351,7 +359,13 @@ void ElementStyle::ExpandVarShorthands(PropertyDictionary& out_substituted_short
 			cycle_chain.clear();
 
 			String substitution_result;
-			if (!SubstituteVariables(sources, property.Get<String>(), variable_dependencies, cycle_chain, substitution_result))
+			const bool substituted = SubstituteVariables(sources, property.Get<String>(), variable_dependencies, cycle_chain, substitution_result);
+			if (out_variable_dependencies)
+			{
+				for (const String& var_name : variable_dependencies)
+					out_variable_dependencies->insert(var_name);
+			}
+			if (!substituted)
 				continue;
 
 			if (!StyleSheetSpecification::GetPropertySpecification().ParseShorthandDeclaration(out_substituted_shorthands, shorthand_id,
@@ -389,14 +403,19 @@ void ElementStyle::TransitionPropertyChanges(const PropertySources& sources, Pro
 	const Property* transition_property = GetLocalProperty(PropertyId::Transition, sources.inline_properties, new_definition);
 	if (!transition_property)
 		return;
-	if (transition_property->value.GetType() != Variant::TRANSITIONLIST)
+
+	SmallUnorderedSet<String> variable_dependencies;
+	Property transition_property_storage;
+	std::optional<PropertyDictionary> transition_substituted_shorthands;
+	const PropertySources transition_sources{sources.element, new_definition, sources.inline_properties};
+	transition_property = ResolveVariablesWithShorthandExpansion(transition_sources, PropertyId::Transition, transition_property,
+		transition_substituted_shorthands, variable_dependencies, transition_property_storage);
+	if (!transition_property || transition_property->value.GetType() != Variant::TRANSITIONLIST)
 		return;
 
 	const TransitionList& transition_list = transition_property->value.GetReference<TransitionList>();
 	if (transition_list.none)
 		return;
-
-	SmallUnorderedSet<String> variable_dependencies;
 
 	Property property_storage_old;
 	Property property_storage_new;
@@ -838,8 +857,18 @@ const Property* ElementStyle::ResolveKeyFrameProperty(PropertyId id, const Prope
 	std::optional<PropertyDictionary>& block_substituted_shorthands, SmallUnorderedSet<String>& variable_dependencies, Property& property_storage)
 {
 	variable_dependencies.clear();
-	PropertySources sources{element, definition.get(), block_properties};
+	PropertySources sources{element, definition.get(), inline_properties, &block_properties};
 	return ResolveVariablesWithShorthandExpansion(sources, id, property, block_substituted_shorthands, variable_dependencies, property_storage);
+}
+
+void ElementStyle::SetAnimationVariableDependencies(SmallUnorderedSet<String> dependencies)
+{
+	if (dependencies.empty())
+		animation_variable_dependencies.reset();
+	else if (animation_variable_dependencies)
+		*animation_variable_dependencies = std::move(dependencies);
+	else
+		animation_variable_dependencies = MakeUnique<SmallUnorderedSet<String>>(std::move(dependencies));
 }
 
 PlainPropertiesIterator ElementStyle::Iterate() const
@@ -990,6 +1019,18 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 			dirty_properties.Insert(id);
 
 		ComputeValue(values, dp_ratio, vp_dimensions, font_size, document_font_size, dirty_font_face_handle, id, property);
+	}
+
+	if (animation_variable_dependencies && !dirty_variables.empty())
+	{
+		for (const String& variable_name : *animation_variable_dependencies)
+		{
+			if (dirty_variables.count(variable_name) != 0)
+			{
+				dirty_properties.Insert(PropertyId::Animation);
+				break;
+			}
+		}
 	}
 
 	// The font-face handle is nulled when local font properties are set. In that case we need to retrieve a new handle.

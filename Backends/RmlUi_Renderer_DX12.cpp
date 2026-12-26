@@ -8974,11 +8974,21 @@ ID3D12Resource* RenderInterface_DX12::TextureMemoryManager::Alloc_Texture(D3D12_
 	{
 		Alloc_As_Placed(base_memory_size_for_allocation_in_bytes, total_memory_for_allocation, desc, p_impl, p_data);
 		p_result = static_cast<ID3D12Resource*>(p_impl->Get_Resource());
+		if (!p_result)
+		{
+			// Placed allocation could not satisfy driver footprint/alignment requirements; fall back to a committed resource
+			// so the texture is never silently dropped.
+			desc.Alignment = 0;
+			Alloc_As_Committed(base_memory_size_for_allocation_in_bytes, total_memory_for_allocation, desc, p_impl, p_data);
+			if (auto* p_allocation = static_cast<D3D12MA::Allocation*>(p_impl->Get_Resource()))
+				p_result = p_allocation->GetResource();
+		}
 	}
 	else
 	{
 		Alloc_As_Committed(base_memory_size_for_allocation_in_bytes, total_memory_for_allocation, desc, p_impl, p_data);
-		p_result = static_cast<D3D12MA::Allocation*>(p_impl->Get_Resource())->GetResource();
+		if (auto* p_allocation = static_cast<D3D12MA::Allocation*>(p_impl->Get_Resource()))
+			p_result = p_allocation->GetResource();
 	}
 
 	return p_result;
@@ -9422,7 +9432,14 @@ void RenderInterface_DX12::TextureMemoryManager::Alloc_As_Placed(size_t base_mem
 		desc.Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
 		info_for_alloc = m_p_device->GetResourceAllocationInfo(0, 1, &desc);
 
-		RMLUI_ASSERTMSG(info_for_alloc.Alignment == D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT, "wrong calculation! check CanBeSmallResource method!");
+		// D3D12 requires the aligned upload footprint (with 256-byte row pitch and tile layout) to fit within 64 KB
+		// for small-resource placement. When it exceeds that limit, GetResourceAllocationInfo returns SizeInBytes == UINT64_MAX;
+		// fall back cleanly to standard alignment instead of failing CreatePlacedResource.
+		if (info_for_alloc.SizeInBytes == UINT64_MAX || info_for_alloc.Alignment != D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT)
+		{
+			desc.Alignment = 0;
+			info_for_alloc = m_p_device->GetResourceAllocationInfo(0, 1, &desc);
+		}
 
 #ifdef RMLUI_DX_DEBUG
 		if (total_memory != info_for_alloc.SizeInBytes)
@@ -9440,8 +9457,6 @@ void RenderInterface_DX12::TextureMemoryManager::Alloc_As_Placed(size_t base_mem
 		desc.Alignment = 0;
 		info_for_alloc = m_p_device->GetResourceAllocationInfo(0, 1, &desc);
 
-		RMLUI_ASSERTMSG(info_for_alloc.Alignment != D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT, "wrong calculation! check CanBeSmallResource method!");
-
 #ifdef RMLUI_DX_DEBUG
 		if (total_memory != info_for_alloc.SizeInBytes)
 		{
@@ -9454,14 +9469,20 @@ void RenderInterface_DX12::TextureMemoryManager::Alloc_As_Placed(size_t base_mem
 #endif
 	}
 
+	if (info_for_alloc.SizeInBytes == 0 || info_for_alloc.SizeInBytes == UINT64_MAX || info_for_alloc.SizeInBytes > m_size_limit_for_being_placed)
+	{
+		// Leave p_impl->Get_Resource() untouched so Alloc_Texture falls back cleanly to a committed resource.
+		return;
+	}
+
 	int heap_index{-1};
 	auto* p_block = Get_AvailableBlock(info_for_alloc.SizeInBytes, &heap_index);
-
-	RMLUI_ASSERTMSG(heap_index != -1, "something is wrong!");
-	RMLUI_ASSERTMSG(p_block, "something is wrong!");
+	if (heap_index == -1 || !p_block)
+		return;
 
 	auto* p_heap = m_heaps_placed.at(heap_index);
-	RMLUI_ASSERTMSG(p_heap, "something is wrong!");
+	if (!p_heap)
+		return;
 
 	D3D12_RESOURCE_BARRIER bar;
 
@@ -9476,6 +9497,7 @@ void RenderInterface_DX12::TextureMemoryManager::Alloc_As_Placed(size_t base_mem
 	// no free block and D3D12MA doesn't provide a good way for resolving accurately using stats or something else, so if we receive from block that
 	// was found in Get_AvailableBlock still can return from ->Allocate E_OUTOFMEMORY and it means we need try to find another one until we tried all
 	// and if all failed we have to allocate new block sadly
+	D3D12MA::VirtualBlock* p_allocated_block = p_block;
 	auto status = p_block->Allocate(&desc_alloc, &alloc_virtual, &offset);
 
 	// found a block but need to resolve it
@@ -9501,6 +9523,7 @@ void RenderInterface_DX12::TextureMemoryManager::Alloc_As_Placed(size_t base_mem
 					if (SUCCEEDED(status))
 					{
 						p_valid_block_obtained = p_candidate_block;
+						p_allocated_block = p_candidate_block;
 						p_heap = m_heaps_placed[i];
 						heap_index = i;
 						break;
@@ -9520,6 +9543,7 @@ void RenderInterface_DX12::TextureMemoryManager::Alloc_As_Placed(size_t base_mem
 				status = new_heap_and_block.second->Allocate(&desc_alloc, &alloc_virtual, &offset);
 				RMLUI_DX_VERIFY_MSG(SUCCEEDED(status), "can't resolve allocation for resource, report to developers!");
 
+				p_allocated_block = new_heap_and_block.second;
 				p_heap = new_heap_and_block.first;
 
 				for (int i = 0; i < m_heaps_placed.size(); ++i)
@@ -9535,12 +9559,19 @@ void RenderInterface_DX12::TextureMemoryManager::Alloc_As_Placed(size_t base_mem
 	}
 
 	RMLUI_DX_VERIFY_MSG(status, "can't allocate virtual alloc!");
+	if (FAILED(status) || !p_heap || heap_index == -1)
+		return;
 
 	ID3D12Resource* p_resource{};
 	status = m_p_device->CreatePlacedResource(p_heap, offset, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&p_resource));
 
 	RMLUI_DX_VERIFY_MSG(status, "failed to CreatePlacedResource!");
-	RMLUI_ASSERTMSG(p_resource, "must be valid pointer of ID3D12Resource*!");
+	if (FAILED(status) || !p_resource)
+	{
+		if (p_allocated_block)
+			p_allocated_block->FreeAllocation(alloc_virtual);
+		return;
+	}
 
 	if (p_impl)
 	{
