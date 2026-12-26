@@ -434,7 +434,7 @@ void ElementStyle::TransitionPropertyChanges(const PropertySources& sources, Pro
 			variable_dependencies, property_storage_new);
 
 		bool transition_added = false;
-		if (start_value && target_value && (*start_value != *target_value))
+		if (start_value && target_value)
 			transition_added = sources.element->StartTransition(transition, *start_value, *target_value);
 
 		return transition_added;
@@ -832,13 +832,34 @@ void ElementStyle::DirtyInheritedProperties()
 void ElementStyle::DirtyPropertiesWithUnits(Units units)
 {
 	// Dirty all the properties of this element that use the unit(s).
+	const bool dirty_compound_lengths = Any(units & Unit::LENGTH);
+	const Units compound_length_units = (Unit::BOXSHADOWLIST | Unit::TRANSFORM | Unit::FONTEFFECT | Unit::FILTER | Unit::DECORATOR);
+
 	for (auto it = Iterate(); !it.AtEnd(); ++it)
 	{
 		auto name_property_pair = *it;
 		PropertyId id = name_property_pair.first;
 		const Property& property = name_property_pair.second;
 		if (Any(property.unit & units))
+		{
 			DirtyProperty(id);
+		}
+		else if (property.unit == Unit::VAR_EXPRESSION)
+		{
+			// Custom property expressions can expand to any length unit (dp, vw, vh, rem, etc.). Conservatively
+			// dirty them so UpdateComputedValues re-evaluates them without triggering premature missing-var warnings.
+			DirtyProperty(id);
+		}
+		else if (property.unit == Unit::SHORTHAND_PLACEHOLDER)
+		{
+			const Property* expanded = expanded_shorthands.GetProperty(id);
+			if (!expanded || Any(expanded->unit & units) || (dirty_compound_lengths && Any(expanded->unit & compound_length_units)))
+				DirtyProperty(id);
+		}
+		else if (dirty_compound_lengths && property.unit == Unit::FONTEFFECT)
+		{
+			DirtyProperty(id);
+		}
 	}
 }
 
@@ -1019,7 +1040,7 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 				dirty_properties.Insert(id);
 		}
 
-		if (dirty_em_properties && property->unit == Unit::EM)
+		if (dirty_em_properties && (property->unit == Unit::EM || property->unit == Unit::FONTEFFECT))
 			dirty_properties.Insert(id);
 
 		ComputeValue(values, dp_ratio, vp_dimensions, font_size, document_font_size, dirty_font_face_handle, id, property);

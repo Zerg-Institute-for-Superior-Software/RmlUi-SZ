@@ -4,16 +4,21 @@
 #include "../../Include/RmlUi/Core/ElementDocument.h"
 #include "../../Include/RmlUi/Core/ElementUtilities.h"
 #include "../../Include/RmlUi/Core/Event.h"
+#include "../../Include/RmlUi/Core/FontEffect.h"
+#include "../../Include/RmlUi/Core/FontEffectInstancer.h"
 #include "../../Include/RmlUi/Core/FontEngineInterface.h"
 #include "../../Include/RmlUi/Core/MeshUtilities.h"
 #include "../../Include/RmlUi/Core/Profiling.h"
 #include "../../Include/RmlUi/Core/Property.h"
 #include "../../Include/RmlUi/Core/RenderManager.h"
+#include "../../Include/RmlUi/Core/StyleSheetTypes.h"
 #include "../../Include/RmlUi/Core/TextShapingContext.h"
+#include "../../Include/RmlUi/Core/Utilities.h"
 #include "ComputeProperty.h"
 #include "ElementDefinition.h"
 #include "ElementStyle.h"
 #include "TransformState.h"
+#include <algorithm>
 #include <limits>
 
 namespace Rml {
@@ -610,6 +615,13 @@ void ElementText::OnPropertyChange(const PropertyIdSet& changed_properties)
 	}
 }
 
+void ElementText::OnDpRatioChange()
+{
+	Element::OnDpRatioChange();
+	if (GetComputedValues().has_font_effect())
+		font_effects_dirty = true;
+}
+
 void ElementText::GetRML(String& content, const GetRMLConfig& /*config*/)
 {
 	content += StringUtilities::EncodeRml(text);
@@ -624,21 +636,80 @@ bool ElementText::UpdateFontEffects()
 
 	font_effects_dirty = false;
 
-	// Fetch the font-effect for this text element
-	const FontEffectList* font_effects = nullptr;
+	// Resolve and instance the font-effects for this text element against its current metrics and dp-ratio.
+	FontEffectList font_effects;
 	if (GetComputedValues().has_font_effect())
 	{
 		if (const Property* p = GetProperty(PropertyId::FontEffect))
+		{
 			if (FontEffectsPtr effects = p->Get<FontEffectsPtr>())
-				font_effects = &effects->list;
-	}
+			{
+				font_effects.reserve(effects->list.size());
 
-	FontEffectList empty_font_effects;
+				for (const FontEffectDeclaration& declaration : effects->list)
+				{
+					if (!declaration.instancer)
+						continue;
+
+					PropertyDictionary resolved_properties;
+					Vector<PropertyId> sorted_ids;
+					const PropertyMap& src_props = declaration.properties.GetProperties();
+					sorted_ids.reserve(src_props.size());
+
+					for (const auto& [id, prop] : src_props)
+					{
+						sorted_ids.push_back(id);
+						if (Any(prop.unit & Unit::LENGTH))
+						{
+							const float resolved_px = ResolveLength(prop.GetNumericValue());
+							Property resolved_prop(resolved_px, Unit::PX);
+							resolved_prop.definition = prop.definition;
+							resolved_properties.SetProperty(id, std::move(resolved_prop));
+						}
+						else
+						{
+							resolved_properties.SetProperty(id, prop);
+						}
+					}
+
+					RMLUI_ZoneScopedN("InstanceFontEffect");
+					SharedPtr<FontEffect> font_effect = declaration.instancer->InstanceFontEffect(declaration.type, resolved_properties);
+					if (font_effect)
+					{
+						std::sort(sorted_ids.begin(), sorted_ids.end());
+						const auto& volatile_properties = declaration.instancer->GetVolatileProperties();
+
+						size_t fingerprint = Hash<String>{}(declaration.type);
+						for (const PropertyId id : sorted_ids)
+						{
+							if (!volatile_properties.empty() && volatile_properties.count(id) == 0)
+								continue;
+
+							if (const Property* resolved = resolved_properties.GetProperty(id))
+							{
+								Utilities::HashCombine(fingerprint, id);
+								if (Any(resolved->unit & Unit::LENGTH))
+									Utilities::HashCombine(fingerprint, Math::RoundToInteger(resolved->GetNumericValue().number));
+								else
+									Utilities::HashCombine(fingerprint, resolved->ToString());
+							}
+						}
+
+						font_effect->SetFingerprint(fingerprint);
+						font_effects.emplace_back(std::move(font_effect));
+					}
+				}
+
+				// Partition the list such that back layer effects appear before front layer effects.
+				std::stable_partition(font_effects.begin(), font_effects.end(),
+					[](const SharedPtr<const FontEffect>& effect) { return effect->GetLayer() == FontEffect::Layer::Back; });
+			}
+		}
+	}
 
 	// Request a font layer configuration to match this set of effects. If this is different from
 	// our old configuration, then return true to indicate we'll need to regenerate geometry.
-	FontEffectsHandle new_font_effects_handle =
-		GetFontEngineInterface()->PrepareFontEffects(GetFontFaceHandle(), font_effects ? *font_effects : empty_font_effects);
+	FontEffectsHandle new_font_effects_handle = GetFontEngineInterface()->PrepareFontEffects(GetFontFaceHandle(), font_effects);
 	if (new_font_effects_handle != font_effects_handle)
 	{
 		font_effects_handle = new_font_effects_handle;

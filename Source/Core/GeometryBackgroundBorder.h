@@ -21,8 +21,9 @@ struct BorderMetrics {
 	CornerPositions positions_outer;
 	// Inner corner positions (e.g. at padding edge)
 	CornerPositions positions_inner;
-	// Curved borders are drawn as circles (outer border) and ellipses (inner border) around the centers.
-	CornerPositions positions_circle_center;
+	// Curved borders are drawn as outer circles and inner ellipses around their respective centers.
+	CornerPositions positions_outer_circle_center;
+	CornerPositions positions_inner_circle_center;
 
 	// Radii of the outer edges, always circles.
 	CornerSizes outer_radii;
@@ -81,16 +82,16 @@ private:
 	// Where 'next' corner means along the clockwise direction. This way we can easily fill the triangles of the edges in FillEdge().
 
 	// Draw the corner, delegate to the specific corner shape drawing function.
-	void DrawBorderCorner(Corner corner, Vector2f pos_outer, Vector2f pos_inner, Vector2f pos_circle_center, float R, Vector2f r,
-		ColourbPremultiplied color0, ColourbPremultiplied color1);
+	void DrawBorderCorner(Corner corner, Vector2f pos_outer, Vector2f pos_inner, Vector2f pos_outer_circle_center, Vector2f pos_inner_circle_center,
+		float R, Vector2f r, ColourbPremultiplied color0, ColourbPremultiplied color1);
 
 	// Draw a sharp border corner, ie. no border-radius. Does not produce any triangles.
 	void DrawPointPoint(Vector2f pos_outer, Vector2f pos_inner, ColourbPremultiplied color0, ColourbPremultiplied color1);
 
 	// Draw an arc along the outer edge (radius R), and an arc along the inner edge (two-axis radius r),
 	// spaced evenly between angles a0,a1 (inclusive). Connect them by triangles. Colors are interpolated.
-	void DrawArcArc(Vector2f pos_center, float R, Vector2f r, float a0, float a1, ColourbPremultiplied color0, ColourbPremultiplied color1,
-		int num_points);
+	void DrawArcArc(Vector2f pos_outer_center, Vector2f pos_inner_center, float R, Vector2f r, float a0, float a1, ColourbPremultiplied color0,
+		ColourbPremultiplied color1, int num_points);
 
 	// Draw an arc along the outer edge, and connect them by triangles to a point on the inner edge.
 	void DrawArcPoint(Vector2f pos_center, Vector2f pos_inner, float R, float a0, float a1, ColourbPremultiplied color0, ColourbPremultiplied color1,

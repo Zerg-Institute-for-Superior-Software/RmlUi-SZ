@@ -1688,3 +1688,100 @@ TEST_CASE("custom_properties.misc_properties")
 	document->Close();
 	TestsShell::ShutdownShell();
 }
+
+TEST_CASE("custom_properties.dynamic_unit_reresolution")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+
+	SUBCASE("dp-ratio change updates var() lengths, inherited font-size, nested vars, and shorthands")
+	{
+		static const String rml = R"(<rml><head><style>
+			body {
+				--base-dp: 10dp;
+				--nested-dp: var(--base-dp);
+				--pad-dp: 4dp 8dp;
+				--root-font: 12dp;
+				font-size: var(--root-font);
+				width: 800px; height: 600px;
+			}
+			#box {
+				width: var(--nested-dp);
+				padding: var(--pad-dp);
+			}
+			#rem_box {
+				width: 2rem;
+			}
+		</style></head><body><div id="box"/><div id="rem_box"/></body></rml>)";
+
+		context->SetDensityIndependentPixelRatio(1.0f);
+		ElementDocument* doc = context->LoadDocumentFromMemory(rml);
+		REQUIRE(doc);
+		doc->Show();
+		context->Update();
+
+		Element* box = doc->GetElementById("box");
+		Element* rem_box = doc->GetElementById("rem_box");
+		REQUIRE(box);
+		REQUIRE(rem_box);
+
+		CHECK(doc->GetComputedValues().font_size() == doctest::Approx(12.f));
+		CHECK(box->GetComputedValues().width().value == doctest::Approx(10.f));
+		CHECK(box->GetComputedValues().padding_top().value == doctest::Approx(4.f));
+		CHECK(box->GetComputedValues().padding_right().value == doctest::Approx(8.f));
+		CHECK(rem_box->GetComputedValues().width().value == doctest::Approx(24.f));
+
+		context->SetDensityIndependentPixelRatio(2.0f);
+		context->Update();
+
+		CHECK(doc->GetComputedValues().font_size() == doctest::Approx(24.f));
+		CHECK(box->GetComputedValues().width().value == doctest::Approx(20.f));
+		CHECK(box->GetComputedValues().padding_top().value == doctest::Approx(8.f));
+		CHECK(box->GetComputedValues().padding_right().value == doctest::Approx(16.f));
+		CHECK(rem_box->GetComputedValues().width().value == doctest::Approx(48.f));
+
+		context->SetDensityIndependentPixelRatio(1.0f);
+		doc->Close();
+	}
+
+	SUBCASE("viewport resize updates vw/vh inside var() and root font-size updates rem inside var()")
+	{
+		static const String rml = R"(<rml><head><style>
+			body {
+				font-size: 10px;
+				--w-vw: 10vw;
+				--h-vh: 20vh;
+				--w-rem: 3rem;
+			}
+			#vp { width: var(--w-vw); height: var(--h-vh); }
+			#rem { width: var(--w-rem); }
+		</style></head><body><div id="vp"/><div id="rem"/></body></rml>)";
+
+		context->SetDimensions(Vector2i(1000, 500));
+		ElementDocument* doc = context->LoadDocumentFromMemory(rml);
+		REQUIRE(doc);
+		doc->Show();
+		context->Update();
+
+		Element* vp = doc->GetElementById("vp");
+		Element* rem = doc->GetElementById("rem");
+		REQUIRE(vp);
+		REQUIRE(rem);
+
+		CHECK(vp->GetComputedValues().width().value == doctest::Approx(100.f));
+		CHECK(vp->GetComputedValues().height().value == doctest::Approx(100.f));
+		CHECK(rem->GetComputedValues().width().value == doctest::Approx(30.f));
+
+		context->SetDimensions(Vector2i(500, 800));
+		doc->SetProperty("font-size", "20px");
+		context->Update();
+
+		CHECK(vp->GetComputedValues().width().value == doctest::Approx(50.f));
+		CHECK(vp->GetComputedValues().height().value == doctest::Approx(160.f));
+		CHECK(rem->GetComputedValues().width().value == doctest::Approx(60.f));
+
+		doc->Close();
+	}
+
+	TestsShell::ShutdownShell();
+}

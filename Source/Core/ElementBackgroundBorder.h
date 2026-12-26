@@ -34,6 +34,7 @@ private:
 
 	bool background_dirty = false;
 	bool border_dirty = false;
+	bool clip_dirty = false;
 
 	StableMap<BackgroundType, Background> backgrounds;
 };

@@ -3,7 +3,11 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Mesh.h>
+#include <RmlUi/Core/MeshUtilities.h>
+#include <RmlUi/Core/RenderBox.h>
 #include <RmlUi/Core/Types.h>
+#include <cmath>
 #include <doctest.h>
 #include <float.h>
 
@@ -200,4 +204,98 @@ TEST_CASE("ElementBackgroundBorder.background_edges_line_up_with_relative_offset
 
 	document->Close();
 	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("ElementBackgroundBorder.border_radius_outer_scaling_and_thick_borders")
+{
+	auto verify_mesh_validity = [](const Mesh& mesh, Vector2f outer_size) {
+		REQUIRE(!mesh.vertices.empty());
+		REQUIRE(!mesh.indices.empty());
+		REQUIRE(mesh.indices.size() % 3 == 0);
+
+		for (const Vertex& v : mesh.vertices)
+		{
+			CHECK(std::isfinite(v.position.x));
+			CHECK(std::isfinite(v.position.y));
+			CHECK(v.position.x >= -0.01f);
+			CHECK(v.position.y >= -0.01f);
+			CHECK(v.position.x <= outer_size.x + 0.01f);
+			CHECK(v.position.y <= outer_size.y + 0.01f);
+		}
+
+		// Check no inverted (clockwise / positive-area) triangles under RmlUi's counter-clockwise-in-Y-down winding.
+		for (size_t i = 0; i < mesh.indices.size(); i += 3)
+		{
+			const Vector2f p0 = mesh.vertices[mesh.indices[i + 0]].position;
+			const Vector2f p1 = mesh.vertices[mesh.indices[i + 1]].position;
+			const Vector2f p2 = mesh.vertices[mesh.indices[i + 2]].position;
+			const float cross = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+			CHECK(cross <= 1e-2f);
+		}
+	};
+
+	const ColourbPremultiplied bg(255, 255, 255, 255);
+	const ColourbPremultiplied borders[4] = {
+		ColourbPremultiplied(255, 0, 0, 255),
+		ColourbPremultiplied(0, 255, 0, 255),
+		ColourbPremultiplied(0, 0, 255, 255),
+		ColourbPremultiplied(255, 255, 0, 255),
+	};
+
+	SUBCASE("Bordered 16x16 circle scales outer radius against outer box (8px) rather than inner box (6px)")
+	{
+		// Outer = 16x16, border = 2px all around => inner/fill = 12x12, border-radius = 100px => true circle R = 8px, r = 6px.
+		RenderBox box(Vector2f(12.f, 12.f), Vector2f(0.f), Array<float, 4>{2.f, 2.f, 2.f, 2.f}, Array<float, 4>{100.f, 100.f, 100.f, 100.f});
+		Mesh mesh;
+		MeshUtilities::GenerateBackgroundBorder(mesh, box, bg, borders);
+		verify_mesh_validity(mesh, Vector2f(16.f, 16.f));
+
+		// For a true 16x16 circle centered at (8,8), every outer border vertex sits at distance 8.0 from (8,8).
+		float max_dist = 0.f;
+		float min_outer_dist = 1000.f;
+		for (const Vertex& v : mesh.vertices)
+		{
+			const float d = (v.position - Vector2f(8.f, 8.f)).Magnitude();
+			max_dist = Math::Max(max_dist, d);
+			if (d > 7.0f)
+				min_outer_dist = Math::Min(min_outer_dist, d);
+		}
+		CHECK(max_dist == doctest::Approx(8.f).epsilon(0.05f));
+		CHECK(min_outer_dist == doctest::Approx(8.f).epsilon(0.05f));
+	}
+
+	SUBCASE("Odd-pixel bordered pill (21x21) produces exact outer radius 10.5 without upward rounding overlap")
+	{
+		RenderBox box(Vector2f(17.f, 17.f), Vector2f(0.f), Array<float, 4>{2.f, 2.f, 2.f, 2.f}, Array<float, 4>{50.f, 50.f, 50.f, 50.f});
+		Mesh mesh;
+		MeshUtilities::GenerateBackgroundBorder(mesh, box, bg, borders);
+		verify_mesh_validity(mesh, Vector2f(21.f, 21.f));
+	}
+
+	SUBCASE("Asymmetric thick border (.arc: 80x80 inner + 40px border + 0 150 radius) never self-intersects inner curves")
+	{
+		RenderBox box(Vector2f(80.f, 80.f), Vector2f(0.f), Array<float, 4>{40.f, 40.f, 40.f, 40.f}, Array<float, 4>{0.f, 150.f, 0.f, 150.f});
+		Mesh bg_mesh;
+		MeshUtilities::GenerateBackground(bg_mesh, box, bg);
+		// Every background vertex must stay strictly inside the inner box [40, 120] x [40, 120].
+		for (const Vertex& v : bg_mesh.vertices)
+		{
+			CHECK(v.position.x >= 40.f - 0.01f);
+			CHECK(v.position.y >= 40.f - 0.01f);
+			CHECK(v.position.x <= 120.f + 0.01f);
+			CHECK(v.position.y <= 120.f + 0.01f);
+		}
+
+		Mesh full_mesh;
+		MeshUtilities::GenerateBackgroundBorder(full_mesh, box, bg, borders);
+		verify_mesh_validity(full_mesh, Vector2f(160.f, 160.f));
+	}
+
+	SUBCASE("Single oversized corner with thick border (40x40 inner + 20px border + 100 0 0 0)")
+	{
+		RenderBox box(Vector2f(40.f, 40.f), Vector2f(0.f), Array<float, 4>{20.f, 20.f, 20.f, 20.f}, Array<float, 4>{100.f, 0.f, 0.f, 0.f});
+		Mesh full_mesh;
+		MeshUtilities::GenerateBackgroundBorder(full_mesh, box, bg, borders);
+		verify_mesh_validity(full_mesh, Vector2f(80.f, 80.f));
+	}
 }

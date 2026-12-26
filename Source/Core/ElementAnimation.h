@@ -37,6 +37,11 @@ private:
 	bool animation_complete = false;
 	ElementAnimationOrigin origin = ElementAnimationOrigin::User;
 
+	// Reversing transition state per CSS Transitions Level 1 §3 (storing pre-prepared property values).
+	Property transition_end_value;
+	Property reversing_adjusted_start_value;
+	float reversing_shortening_factor = 1.0f;
+
 	bool InternalAddKey(float time, const Property& property, Element& element, Tween tween);
 
 	float GetInterpolationFactorAndKeys(int* out_key0, int* out_key1) const;
@@ -57,6 +62,19 @@ public:
 	bool IsInitalized() const { return !keys.empty(); }
 	float GetInterpolationFactor() const { return GetInterpolationFactorAndKeys(nullptr, nullptr); }
 	ElementAnimationOrigin GetOrigin() const { return origin; }
+
+	const Property* GetTransitionEndValue() const { return transition_end_value.unit != Unit::UNKNOWN ? &transition_end_value : nullptr; }
+	const Property* GetReversingAdjustedStartValue() const
+	{
+		return reversing_adjusted_start_value.unit != Unit::UNKNOWN ? &reversing_adjusted_start_value : nullptr;
+	}
+	float GetReversingShorteningFactor() const { return reversing_shortening_factor; }
+	void SetTransitionReversingData(const Property& end_value, const Property& adjusted_start_value, float shortening_factor)
+	{
+		transition_end_value = end_value;
+		reversing_adjusted_start_value = adjusted_start_value;
+		reversing_shortening_factor = shortening_factor;
+	}
 };
 
 } // namespace Rml

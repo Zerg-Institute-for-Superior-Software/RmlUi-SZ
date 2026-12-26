@@ -270,6 +270,10 @@ void Element::Render()
 			OnRender();
 		}
 	}
+	else if (render_manager && render_manager->IsScissorEmpty())
+	{
+		render_manager->RecordCulledElement();
+	}
 
 	for (Element* element : stacking_context)
 		element->Render();
@@ -2841,31 +2845,78 @@ bool Element::StartTransition(const Transition& transition, const Property& star
 	if (it != animations.end() && !it->IsTransition())
 		return false;
 
-	float duration = transition.duration;
-	double start_time = Clock::GetElapsedTime() + (double)transition.delay;
-
 	if (it == animations.end())
 	{
-		// Add transition as new animation
+		if (start_value == target_value)
+			return false;
+
+		const float duration = transition.duration;
+		const double start_time = Clock::GetElapsedTime() + (double)transition.delay;
+
 		animations.push_back(ElementAnimation{transition.id, ElementAnimationOrigin::Transition, start_value, *this, start_time, 0.0f, 1, false});
 		it = (animations.end() - 1);
+		it->SetTransitionReversingData(target_value, start_value, 1.0f);
+
+		const bool result = it->AddKey(duration, target_value, *this, transition.tween, true);
+		if (result)
+			SetProperty(transition.id, start_value);
+		else
+			animations.erase(it);
+
+		return result;
 	}
-	else
+
+	// Keep the running transition untouched if the target value has not changed.
+	if (const Property* existing_end = it->GetTransitionEndValue(); existing_end && *existing_end == target_value)
+		return true;
+
+	// If the current value already equals the new target (e.g. reverted while still in positive delay), cancel cleanly.
+	if (start_value == target_value)
 	{
-		// Compress the duration based on the progress of the current animation
-		float f = it->GetInterpolationFactor();
-		f = 1.0f - (1.0f - f) * transition.reverse_adjustment_factor;
-		duration = duration * f;
-		// Replace old transition
-		*it = ElementAnimation{transition.id, ElementAnimationOrigin::Transition, start_value, *this, start_time, 0.0f, 1, false};
+		animations.erase(it);
+		RemoveProperty(transition.id);
+		return false;
 	}
 
-	bool result = it->AddKey(duration, target_value, *this, transition.tween, true);
+	// CSS Transitions Level 1 §3: compute reversing shortening factor and adjusted start value when reversing.
+	float duration = transition.duration;
+	float delay = transition.delay;
+	Property reversing_adjusted_start = start_value;
+	float new_shortening_factor = 1.0f;
 
+	const Property* prev_reversing_start = it->GetReversingAdjustedStartValue();
+	const Property* prev_end = it->GetTransitionEndValue();
+
+	if (prev_reversing_start && prev_end && *prev_reversing_start == target_value)
+	{
+		const float old_factor = it->GetReversingShorteningFactor();
+		const float progress = it->GetInterpolationFactor();
+		new_shortening_factor = Math::Clamp(Math::Absolute(progress * old_factor + (1.0f - old_factor)), 0.0f, 1.0f);
+		duration *= new_shortening_factor;
+		if (delay < 0.0f)
+			delay *= new_shortening_factor;
+		reversing_adjusted_start = *prev_end;
+	}
+
+	if (duration <= 0.0f)
+	{
+		animations.erase(it);
+		RemoveProperty(transition.id);
+		return false;
+	}
+
+	const double start_time = Clock::GetElapsedTime() + (double)delay;
+	*it = ElementAnimation{transition.id, ElementAnimationOrigin::Transition, start_value, *this, start_time, 0.0f, 1, false};
+	it->SetTransitionReversingData(target_value, reversing_adjusted_start, new_shortening_factor);
+
+	const bool result = it->AddKey(duration, target_value, *this, transition.tween, true);
 	if (result)
 		SetProperty(transition.id, start_value);
 	else
+	{
 		animations.erase(it);
+		RemoveProperty(transition.id);
+	}
 
 	return result;
 }

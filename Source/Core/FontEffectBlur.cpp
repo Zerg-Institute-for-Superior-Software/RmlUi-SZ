@@ -97,11 +97,11 @@ FontEffectBlurInstancer::~FontEffectBlurInstancer() {}
 
 SharedPtr<FontEffect> FontEffectBlurInstancer::InstanceFontEffect(const String& /*name*/, const PropertyDictionary& properties)
 {
-	float width = properties.GetProperty(id_width)->Get<float>();
+	const int width = Math::RoundToInteger(properties.GetProperty(id_width)->GetNumericValue().number);
 	Colourb color = properties.GetProperty(id_color)->Get<Colourb>();
 
 	auto font_effect = MakeShared<FontEffectBlur>();
-	if (font_effect->Initialise(int(width)))
+	if (font_effect->Initialise(width))
 	{
 		font_effect->SetColour(color);
 		return font_effect;

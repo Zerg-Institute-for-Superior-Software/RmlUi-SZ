@@ -124,7 +124,11 @@ void RenderInterface_GL2::EnableScissorRegion(bool enable)
 
 void RenderInterface_GL2::SetScissorRegion(Rml::Rectanglei region)
 {
-	glScissor(region.Left(), viewport_height - region.Bottom(), region.Width(), region.Height());
+	const int x_min = Rml::Math::Clamp(region.Left(), 0, viewport_width);
+	const int x_max = Rml::Math::Clamp(region.Right(), x_min, viewport_width);
+	const int y_min = Rml::Math::Clamp(viewport_height - region.Bottom(), 0, viewport_height);
+	const int y_max = Rml::Math::Clamp(viewport_height - region.Top(), y_min, viewport_height);
+	glScissor(x_min, y_min, x_max - x_min, y_max - y_min);
 }
 
 void RenderInterface_GL2::EnableClipMask(bool enable)

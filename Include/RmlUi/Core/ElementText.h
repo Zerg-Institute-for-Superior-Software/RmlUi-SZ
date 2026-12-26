@@ -64,6 +64,8 @@ protected:
 
 	void OnPropertyChange(const PropertyIdSet& properties) override;
 
+	void OnDpRatioChange() override;
+
 	void GetRML(String& content, const GetRMLConfig& config) override;
 
 private:

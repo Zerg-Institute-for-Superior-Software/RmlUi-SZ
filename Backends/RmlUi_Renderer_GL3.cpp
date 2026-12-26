@@ -1282,11 +1282,13 @@ void RenderInterface_GL3::SetScissor(Rml::Rectanglei region, bool vertically_fli
 
 	if (region.Valid() && region != scissor_state)
 	{
-		// Some render APIs don't like offscreen positions (WebGL in particular), so clamp them to the viewport.
-		const int x = Rml::Math::Clamp(region.Left(), 0, viewport_width);
-		const int y = Rml::Math::Clamp(viewport_height - region.Bottom(), 0, viewport_height);
+		// Some render APIs don't like offscreen positions (WebGL in particular), so clamp all four edges to the viewport.
+		const int x_min = Rml::Math::Clamp(region.Left(), 0, viewport_width);
+		const int x_max = Rml::Math::Clamp(region.Right(), x_min, viewport_width);
+		const int y_min = Rml::Math::Clamp(viewport_height - region.Bottom(), 0, viewport_height);
+		const int y_max = Rml::Math::Clamp(viewport_height - region.Top(), y_min, viewport_height);
 
-		glScissor(x, y, region.Width(), region.Height());
+		glScissor(x_min, y_min, x_max - x_min, y_max - y_min);
 	}
 
 	Gfx::CheckGLError("SetScissorRegion");

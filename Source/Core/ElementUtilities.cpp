@@ -145,6 +145,16 @@ bool ElementUtilities::GetClippingRegion(Element* element, Rectanglei& out_clip_
 		if (((clip_always || clip_enabled) && num_ignored_clips == 0) || force_clip_current_element)
 		{
 			const BoxArea clip_area = (force_clip_current_element ? BoxArea::Border : clipping_element->GetClipArea());
+			const Vector2f element_size = clipping_element->GetRenderBox(clip_area).GetFillSize();
+			if (element_size.x <= 0.f || element_size.y <= 0.f)
+			{
+				// A zero-sized clipping element clips all descendant content regardless of transform or border-radius.
+				clip_region = Rectanglef::FromPositionSize(Vector2f(0.f), Vector2f(0.f));
+				if (out_clip_mask_list)
+					out_clip_mask_list->clear();
+				break;
+			}
+
 			const bool has_clipping_content =
 				(clip_always || force_clip_current_element || clipping_element->GetClientWidth() < clipping_element->GetScrollWidth() - 0.5f ||
 					clipping_element->GetClientHeight() < clipping_element->GetScrollHeight() - 0.5f);
@@ -179,7 +189,6 @@ bool ElementUtilities::GetClippingRegion(Element* element, Rectanglei& out_clip_
 			{
 				// Shrink the scissor region to the element's client area.
 				Vector2f element_offset = clipping_element->GetAbsoluteOffset(clip_area).Round();
-				Vector2f element_size = clipping_element->GetRenderBox(clip_area).GetFillSize();
 				Rectanglef element_region = Rectanglef::FromPositionSize(element_offset, element_size);
 
 				clip_region = element_region.IntersectIfValid(clip_region);
@@ -251,7 +260,7 @@ bool ElementUtilities::SetClippingRegion(Element* element, bool force_clip_self)
 
 				cache.applied_version = render_manager.clip_state_version;
 			}
-			return true;
+			return !render_manager.IsScissorEmpty();
 		}
 
 		cache.clip_mask_list.clear();
@@ -271,7 +280,7 @@ bool ElementUtilities::SetClippingRegion(Element* element, bool force_clip_self)
 			render_manager.SetClipMask(cache.clip_mask_list);
 
 		cache.applied_version = render_manager.clip_state_version;
-		return true;
+		return !render_manager.IsScissorEmpty();
 	}
 
 	Rectanglei clip_region;
@@ -285,7 +294,7 @@ bool ElementUtilities::SetClippingRegion(Element* element, bool force_clip_self)
 
 	render_manager.SetClipMask(std::move(clip_mask_list));
 
-	return true;
+	return !render_manager.IsScissorEmpty();
 }
 
 bool ElementUtilities::GetBoundingBox(Rectanglef& out_rectangle, Element* element, BoxArea box_area)

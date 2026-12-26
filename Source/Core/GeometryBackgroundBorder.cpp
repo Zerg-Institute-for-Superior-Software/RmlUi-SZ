@@ -35,37 +35,75 @@ BorderMetrics GeometryBackgroundBorder::ComputeBorderMetrics(Vector2f outer_posi
 	// -- For curved borders, find the positions to draw ellipses around, and the scaled outer and inner radii --
 
 	const float sum_radius = (outer_radii_def[TOP_LEFT] + outer_radii_def[TOP_RIGHT] + outer_radii_def[BOTTOM_RIGHT] + outer_radii_def[BOTTOM_LEFT]);
-	const bool has_radius = (sum_radius > 1.f);
+	const bool has_radius = (sum_radius > 0.f);
 
 	if (has_radius)
 	{
 		auto& outer_radii = metrics.outer_radii;
 		outer_radii = outer_radii_def;
 
-		// Scale the radii such that we have no overlapping curves.
-		float scale_factor = FLT_MAX;
-		scale_factor = Math::Min(scale_factor, inner_size.x / (outer_radii[TOP_LEFT] + outer_radii[TOP_RIGHT]));       // Top
-		scale_factor = Math::Min(scale_factor, inner_size.y / (outer_radii[TOP_RIGHT] + outer_radii[BOTTOM_RIGHT]));   // Right
-		scale_factor = Math::Min(scale_factor, inner_size.x / (outer_radii[BOTTOM_RIGHT] + outer_radii[BOTTOM_LEFT])); // Bottom
-		scale_factor = Math::Min(scale_factor, inner_size.y / (outer_radii[BOTTOM_LEFT] + outer_radii[TOP_LEFT]));     // Left
-		scale_factor = Math::Min(1.0f, scale_factor);
+		// Scale the outer radii per CSS Backgrounds Level 3 §4.5 so adjacent outer curves never overlap.
+		const Vector2f clamped_outer_size = Math::Max(outer_size, Vector2f(0.f));
+		float scale_factor = 1.0f;
+		if (const float sum = outer_radii[TOP_LEFT] + outer_radii[TOP_RIGHT]; sum > 0.f)
+			scale_factor = Math::Min(scale_factor, clamped_outer_size.x / sum); // Top
+		if (const float sum = outer_radii[TOP_RIGHT] + outer_radii[BOTTOM_RIGHT]; sum > 0.f)
+			scale_factor = Math::Min(scale_factor, clamped_outer_size.y / sum); // Right
+		if (const float sum = outer_radii[BOTTOM_RIGHT] + outer_radii[BOTTOM_LEFT]; sum > 0.f)
+			scale_factor = Math::Min(scale_factor, clamped_outer_size.x / sum); // Bottom
+		if (const float sum = outer_radii[BOTTOM_LEFT] + outer_radii[TOP_LEFT]; sum > 0.f)
+			scale_factor = Math::Min(scale_factor, clamped_outer_size.y / sum); // Left
 
 		for (float& radius : outer_radii)
-			radius = Math::Round(radius * scale_factor);
+			radius *= scale_factor;
 
-		// Place the circle/ellipse centers
-		metrics.positions_circle_center = {
+		// Place the outer circle centers.
+		metrics.positions_outer_circle_center = {
 			metrics.positions_outer[TOP_LEFT] + Vector2f(1, 1) * outer_radii[TOP_LEFT],
 			metrics.positions_outer[TOP_RIGHT] + Vector2f(-1, 1) * outer_radii[TOP_RIGHT],
 			metrics.positions_outer[BOTTOM_RIGHT] + Vector2f(-1, -1) * outer_radii[BOTTOM_RIGHT],
 			metrics.positions_outer[BOTTOM_LEFT] + Vector2f(1, -1) * outer_radii[BOTTOM_LEFT],
 		};
 
+		// Compute inner elliptic radii: outer radius minus adjacent border thicknesses; non-positive radii produce sharp corners.
 		metrics.inner_radii = {
 			Vector2f(outer_radii[TOP_LEFT]) - Vector2f(edge_sizes[LEFT], edge_sizes[TOP]),
 			Vector2f(outer_radii[TOP_RIGHT]) - Vector2f(edge_sizes[RIGHT], edge_sizes[TOP]),
 			Vector2f(outer_radii[BOTTOM_RIGHT]) - Vector2f(edge_sizes[RIGHT], edge_sizes[BOTTOM]),
 			Vector2f(outer_radii[BOTTOM_LEFT]) - Vector2f(edge_sizes[LEFT], edge_sizes[BOTTOM]),
+		};
+
+		for (Vector2f& inner_radius : metrics.inner_radii)
+		{
+			if (inner_radius.x <= 0.f || inner_radius.y <= 0.f)
+				inner_radius = Vector2f(0.f);
+		}
+
+		// Independently clamp inner radii against inner_size so thick or asymmetric borders never produce
+		// overlapping inner curves or inverted border triangles.
+		const Vector2f clamped_inner_size = Math::Max(inner_size, Vector2f(0.f));
+		float inner_scale = 1.0f;
+		if (const float sum = metrics.inner_radii[TOP_LEFT].x + metrics.inner_radii[TOP_RIGHT].x; sum > 0.f)
+			inner_scale = Math::Min(inner_scale, clamped_inner_size.x / sum); // Top
+		if (const float sum = metrics.inner_radii[TOP_RIGHT].y + metrics.inner_radii[BOTTOM_RIGHT].y; sum > 0.f)
+			inner_scale = Math::Min(inner_scale, clamped_inner_size.y / sum); // Right
+		if (const float sum = metrics.inner_radii[BOTTOM_RIGHT].x + metrics.inner_radii[BOTTOM_LEFT].x; sum > 0.f)
+			inner_scale = Math::Min(inner_scale, clamped_inner_size.x / sum); // Bottom
+		if (const float sum = metrics.inner_radii[BOTTOM_LEFT].y + metrics.inner_radii[TOP_LEFT].y; sum > 0.f)
+			inner_scale = Math::Min(inner_scale, clamped_inner_size.y / sum); // Left
+
+		if (inner_scale < 1.0f)
+		{
+			for (Vector2f& inner_radius : metrics.inner_radii)
+				inner_radius *= inner_scale;
+		}
+
+		// Place inner ellipse centers relative to positions_inner (concentric with outer centers whenever inner_scale == 1).
+		metrics.positions_inner_circle_center = {
+			metrics.positions_inner[TOP_LEFT] + Vector2f(1, 1) * metrics.inner_radii[TOP_LEFT],
+			metrics.positions_inner[TOP_RIGHT] + Vector2f(-1, 1) * metrics.inner_radii[TOP_RIGHT],
+			metrics.positions_inner[BOTTOM_RIGHT] + Vector2f(-1, -1) * metrics.inner_radii[BOTTOM_RIGHT],
+			metrics.positions_inner[BOTTOM_LEFT] + Vector2f(1, -1) * metrics.inner_radii[BOTTOM_LEFT],
 		};
 	}
 
@@ -77,8 +115,8 @@ void GeometryBackgroundBorder::DrawBackground(const BorderMetrics& metrics, Colo
 	const int offset_vertices = (int)vertices.size();
 
 	for (int corner = 0; corner < 4; corner++)
-		DrawBackgroundCorner(Corner(corner), metrics.positions_inner[corner], metrics.positions_circle_center[corner], metrics.outer_radii[corner],
-			metrics.inner_radii[corner], color);
+		DrawBackgroundCorner(Corner(corner), metrics.positions_inner[corner], metrics.positions_inner_circle_center[corner],
+			metrics.outer_radii[corner], metrics.inner_radii[corner], color);
 
 	FillBackground(offset_vertices);
 }
@@ -111,8 +149,8 @@ void GeometryBackgroundBorder::DrawBorder(const BorderMetrics& metrics, EdgeSize
 		if (draw_corner[corner])
 		{
 			DrawBorderCorner(Corner(corner), metrics.positions_outer[corner], metrics.positions_inner[corner],
-				metrics.positions_circle_center[corner], metrics.outer_radii[corner], metrics.inner_radii[corner], border_colors[edge0],
-				border_colors[edge1]);
+				metrics.positions_outer_circle_center[corner], metrics.positions_inner_circle_center[corner], metrics.outer_radii[corner],
+				metrics.inner_radii[corner], border_colors[edge0], border_colors[edge1]);
 		}
 
 		if (draw_edge[edge1])
@@ -190,8 +228,8 @@ void GeometryBackgroundBorder::FillBackground(int index_start)
 	}
 }
 
-void GeometryBackgroundBorder::DrawBorderCorner(Corner corner, Vector2f pos_outer, Vector2f pos_inner, Vector2f pos_circle_center, float R,
-	Vector2f r, ColourbPremultiplied color0, ColourbPremultiplied color1)
+void GeometryBackgroundBorder::DrawBorderCorner(Corner corner, Vector2f pos_outer, Vector2f pos_inner, Vector2f pos_outer_circle_center,
+	Vector2f pos_inner_circle_center, float R, Vector2f r, ColourbPremultiplied color0, ColourbPremultiplied color1)
 {
 	const float a0 = float((int)corner + 2) * 0.5f * Math::RMLUI_PI;
 	const float a1 = float((int)corner + 3) * 0.5f * Math::RMLUI_PI;
@@ -202,11 +240,11 @@ void GeometryBackgroundBorder::DrawBorderCorner(Corner corner, Vector2f pos_oute
 	}
 	else if (r.x > 0 && r.y > 0)
 	{
-		DrawArcArc(pos_circle_center, R, r, a0, a1, color0, color1, GetNumPoints(R));
+		DrawArcArc(pos_outer_circle_center, pos_inner_circle_center, R, r, a0, a1, color0, color1, GetNumPoints(R));
 	}
 	else
 	{
-		DrawArcPoint(pos_circle_center, pos_inner, R, a0, a1, color0, color1, GetNumPoints(R));
+		DrawArcPoint(pos_outer_circle_center, pos_inner, R, a0, a1, color0, color1, GetNumPoints(R));
 	}
 }
 
@@ -226,8 +264,8 @@ void GeometryBackgroundBorder::DrawPointPoint(Vector2f pos_outer, Vector2f pos_i
 	}
 }
 
-void GeometryBackgroundBorder::DrawArcArc(Vector2f pos_center, float R, Vector2f r, float a0, float a1, ColourbPremultiplied color0,
-	ColourbPremultiplied color1, int num_points)
+void GeometryBackgroundBorder::DrawArcArc(Vector2f pos_outer_center, Vector2f pos_inner_center, float R, Vector2f r, float a0, float a1,
+	ColourbPremultiplied color0, ColourbPremultiplied color1, int num_points)
 {
 	RMLUI_ASSERT(num_points >= 2 && R > 0 && r.x > 0 && r.y > 0);
 
@@ -247,9 +285,9 @@ void GeometryBackgroundBorder::DrawArcArc(Vector2f pos_center, float R, Vector2f
 		const ColourbPremultiplied color = Math::RoundedLerp(t, color0, color1);
 		const Vector2f unit_vector(Math::Cos(a), Math::Sin(a));
 
-		vertices[offset_vertices + 2 * i].position = unit_vector * r + pos_center;
+		vertices[offset_vertices + 2 * i].position = unit_vector * r + pos_inner_center;
 		vertices[offset_vertices + 2 * i].colour = color;
-		vertices[offset_vertices + 2 * i + 1].position = unit_vector * R + pos_center;
+		vertices[offset_vertices + 2 * i + 1].position = unit_vector * R + pos_outer_center;
 		vertices[offset_vertices + 2 * i + 1].colour = color;
 	}
 

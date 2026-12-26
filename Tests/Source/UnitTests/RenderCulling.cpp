@@ -21,10 +21,29 @@ public:
 			current_scissor = Rectanglei::MakeInvalid();
 	}
 
+	void EnableClipMask(bool enable) override
+	{
+		TestsRenderInterface::EnableClipMask(enable);
+		clip_mask_enabled = enable;
+	}
+
+	void RenderToClipMask(ClipMaskOperation operation, CompiledGeometryHandle geometry, Vector2f translation) override
+	{
+		TestsRenderInterface::RenderToClipMask(operation, geometry, translation);
+		clip_mask_scissor_enabled_states.push_back(scissor_enabled);
+	}
+
 	void SetScissorRegion(Rectanglei region) override
 	{
 		TestsRenderInterface::SetScissorRegion(region);
 		current_scissor = region;
+		submitted_scissors.push_back(region);
+	}
+
+	void RenderGeometry(CompiledGeometryHandle geometry, Vector2f translation, TextureHandle texture) override
+	{
+		TestsRenderInterface::RenderGeometry(geometry, translation, texture);
+		rendered_scissors.push_back(scissor_enabled ? current_scissor : Rectanglei::MakeInvalid());
 	}
 
 	LayerHandle PushLayer() override
@@ -61,6 +80,9 @@ public:
 		composite_layers_count = 0;
 		save_mask_count = 0;
 		pushed_layer_scissors.clear();
+		submitted_scissors.clear();
+		rendered_scissors.clear();
+		clip_mask_scissor_enabled_states.clear();
 		ResetCounters();
 	}
 
@@ -70,8 +92,12 @@ public:
 	size_t save_mask_count = 0;
 	size_t layer_depth = 0;
 	bool scissor_enabled = false;
+	bool clip_mask_enabled = false;
 	Rectanglei current_scissor = Rectanglei::MakeInvalid();
 	Vector<Rectanglei> pushed_layer_scissors;
+	Vector<Rectanglei> submitted_scissors;
+	Vector<Rectanglei> rendered_scissors;
+	Vector<bool> clip_mask_scissor_enabled_states;
 };
 
 } // namespace
@@ -289,5 +315,153 @@ TEST_CASE("render_culling.offscreen_layers_and_tight_layer_bounds")
 
 	doc->Close();
 	Rml::RemoveContext("layer_culling");
+	Rml::Shutdown();
+}
+
+TEST_CASE("render_culling.nested_clip_and_stencil_safety")
+{
+	TestsSystemInterface system_interface;
+	LayerTrackingRenderInterface render_interface;
+	SetSystemInterface(&system_interface);
+	SetRenderInterface(&render_interface);
+	REQUIRE(Rml::Initialise());
+
+	Context* context = Rml::CreateContext("nested_clip", Vector2i(800, 600));
+	REQUIRE(context);
+
+	SUBCASE("Disjoint nested clip: always regions cull completely without submitting empty scissors")
+	{
+		static const String disjoint_rml = R"(<rml><head><style>
+			body { display: block; width: 800px; height: 600px; }
+			div { display: block; }
+			#outer {
+				position: absolute; left: 0px; top: 0px; width: 200px; height: 100px;
+				overflow: hidden; clip: always;
+			}
+			#inner_disjoint {
+				position: absolute; left: 0px; top: 200px; width: 150px; height: 80px;
+				overflow: hidden; clip: always;
+			}
+			#culled_leaf {
+				width: 100px; height: 50px; background-color: #f00;
+			}
+			#escaped_leaf {
+				position: absolute; left: 0px; top: 0px; width: 40px; height: 40px;
+				background-color: #0f0; clip: none;
+			}
+		</style></head><body>
+			<div id="outer">
+				<div id="inner_disjoint">
+					<div id="culled_leaf"/>
+					<div id="escaped_leaf"/>
+				</div>
+			</div>
+		</body></rml>)";
+
+		ElementDocument* doc = context->LoadDocumentFromMemory(disjoint_rml);
+		REQUIRE(doc);
+		doc->Show();
+		context->Update();
+
+		render_interface.ResetLayerTracking();
+		context->Render();
+
+		// Only #escaped_leaf (clip: none) should render; #culled_leaf inside disjoint nested clip is skipped.
+		CHECK(render_interface.GetCounters().render_geometry == 1);
+		// Zero-area or out-of-viewport scissors must never be dispatched to the render interface.
+		for (const Rectanglei& scissor : render_interface.submitted_scissors)
+		{
+			CHECK(scissor.Left() >= 0);
+			CHECK(scissor.Top() >= 0);
+			CHECK(scissor.Right() <= 800);
+			CHECK(scissor.Bottom() <= 600);
+			CHECK(scissor.Width() > 0);
+			CHECK(scissor.Height() > 0);
+		}
+
+		doc->Close();
+	}
+
+	SUBCASE("Lazy rounded ancestor clip mask disables child scissor during stencil write and restores it for draw")
+	{
+		static const String stencil_rml = R"(<rml><head><style>
+			body { display: block; width: 800px; height: 600px; }
+			div { display: block; }
+			#rounded {
+				position: relative; width: 300px; height: 200px;
+				overflow: hidden; border-radius: 16px; clip: always;
+			}
+			#narrow_child {
+				position: relative; width: 80px; height: 60px;
+				overflow: hidden; clip: always;
+			}
+			#narrow_leaf {
+				width: 120px; height: 80px; background-color: #0af;
+			}
+			#sibling_leaf {
+				position: relative; width: 250px; height: 80px; background-color: #fa0;
+			}
+		</style></head><body>
+			<div id="rounded">
+				<div id="narrow_child"><div id="narrow_leaf"/></div>
+				<div id="sibling_leaf"/>
+			</div>
+		</body></rml>)";
+
+		ElementDocument* doc = context->LoadDocumentFromMemory(stencil_rml);
+		REQUIRE(doc);
+		doc->Show();
+		context->Update();
+
+		render_interface.ResetLayerTracking();
+		context->Render();
+
+		REQUIRE(!render_interface.clip_mask_scissor_enabled_states.empty());
+		for (bool scissor_was_enabled : render_interface.clip_mask_scissor_enabled_states)
+			CHECK(!scissor_was_enabled);
+
+		// Both #narrow_leaf (clipped to 80x60) and #sibling_leaf (clipped to 300x200) must render with restored scissors.
+		REQUIRE(render_interface.rendered_scissors.size() == 2);
+		const Rectanglei s0 = render_interface.rendered_scissors[0];
+		const Rectanglei s1 = render_interface.rendered_scissors[1];
+		INFO("s0=", s0.Left(), ",", s0.Top(), ",", s0.Right(), ",", s0.Bottom());
+		INFO("s1=", s1.Left(), ",", s1.Top(), ",", s1.Right(), ",", s1.Bottom());
+		CHECK(s0 == Rectanglei::FromPositionSize({0, 0}, {80, 60}));
+		CHECK(s1 == Rectanglei::FromPositionSize({0, 0}, {300, 200}));
+
+		doc->Close();
+	}
+
+	SUBCASE("Zero-sized transformed overflow:hidden ancestor clips its children completely")
+	{
+		static const String zero_transform_rml = R"(<rml><head><style>
+			body { display: block; width: 800px; height: 600px; }
+			div { display: block; }
+			#zero_clip {
+				width: 0px; height: 60px; overflow: hidden;
+				transform: translateX(40px);
+			}
+			#child {
+				width: 100px; height: 50px; background-color: #f0f;
+			}
+		</style></head><body>
+			<div id="zero_clip"><div id="child"/></div>
+		</body></rml>)";
+
+		ElementDocument* doc = context->LoadDocumentFromMemory(zero_transform_rml);
+		REQUIRE(doc);
+		doc->Show();
+		context->Update();
+
+		render_interface.ResetLayerTracking();
+		context->Render();
+
+		CHECK(render_interface.GetCounters().render_geometry == 0);
+		CHECK(render_interface.GetCounters().render_to_clip_mask == 0);
+
+		doc->Close();
+	}
+
+	Rml::RemoveContext("nested_clip");
 	Rml::Shutdown();
 }

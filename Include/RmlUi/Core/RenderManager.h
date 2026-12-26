@@ -106,6 +106,7 @@ public:
 	RMLUI_NODISCARD CompiledFilter SaveLayerAsMaskImage();
 
 private:
+	void ApplyScissorRegion(Rectanglei region);
 	void FlushClipMask();
 	void ApplyClipMask(const ClipMaskGeometryList& clip_elements);
 	void InvalidateClipCache();
@@ -141,6 +142,7 @@ private:
 	int compiled_shader_count = 0;
 
 	RenderState state;
+	Rectanglei applied_scissor_region = Rectanglei::MakeInvalid();
 	Vector2i viewport_dimensions;
 
 	Vector<LayerHandle> render_stack;

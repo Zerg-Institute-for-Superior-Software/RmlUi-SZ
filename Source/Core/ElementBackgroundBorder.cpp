@@ -28,6 +28,7 @@ void ElementBackgroundBorder::Render(Element* element)
 
 		background_dirty = false;
 		border_dirty = false;
+		clip_dirty = false;
 	}
 
 	if (Background* shadow = GetBackground(BackgroundType::BoxShadowAndBackgroundBorder))
@@ -45,15 +46,27 @@ void ElementBackgroundBorder::Render(Element* element)
 void ElementBackgroundBorder::DirtyBackground()
 {
 	background_dirty = true;
+	clip_dirty = true;
 }
 
 void ElementBackgroundBorder::DirtyBorder()
 {
 	border_dirty = true;
+	clip_dirty = true;
 }
 
 Geometry* ElementBackgroundBorder::GetClipGeometry(Element* element, BoxArea clip_area)
 {
+	if (clip_dirty)
+	{
+		for (auto& background : backgrounds)
+		{
+			if (background.first == BackgroundType::ClipBorder || background.first == BackgroundType::ClipPadding ||
+				background.first == BackgroundType::ClipContent)
+				background.second.geometry.Release();
+		}
+		clip_dirty = false;
+	}
 	BackgroundType type = {};
 	switch (clip_area)
 	{

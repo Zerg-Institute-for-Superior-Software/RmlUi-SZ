@@ -66,6 +66,7 @@ struct Transition;
 struct TransitionList;
 struct DecoratorDeclarationList;
 struct FilterDeclarationList;
+struct FontEffects;
 struct ColorStop;
 struct BoxShadow;
 enum class EventId : uint16_t;
@@ -113,10 +114,6 @@ using XMLAttributes = Dictionary;
 
 using AnimationList = Vector<Animation>;
 using FontEffectList = Vector<SharedPtr<const FontEffect>>;
-struct FontEffects {
-	FontEffectList list;
-	String value;
-};
 using ColorStopList = Vector<ColorStop>;
 using BoxShadowList = Vector<BoxShadow>;
 using FilterHandleList = Vector<CompiledFilterHandle>;

@@ -9,6 +9,7 @@ namespace Rml {
 
 class Decorator;
 class DecoratorInstancer;
+class FontEffectInstancer;
 class StyleSheet;
 class StyleSheetNode;
 
@@ -47,6 +48,15 @@ struct FilterDeclaration {
 };
 struct FilterDeclarationList {
 	Vector<FilterDeclaration> list;
+	String value;
+};
+struct FontEffectDeclaration {
+	String type;
+	FontEffectInstancer* instancer;
+	PropertyDictionary properties;
+};
+struct FontEffects {
+	Vector<FontEffectDeclaration> list;
 	String value;
 };
 

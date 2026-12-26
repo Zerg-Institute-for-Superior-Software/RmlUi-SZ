@@ -392,10 +392,14 @@ void RenderInterface_SDL_GPU::EnableScissorRegion(bool enable)
 
 void RenderInterface_SDL_GPU::SetScissorRegionCommand::Update(RenderInterface_SDL_GPU& interface)
 {
-	interface.scissor.x = region.Left();
-	interface.scissor.w = region.Width();
-	interface.scissor.y = region.Top();
-	interface.scissor.h = region.Height();
+	const int x_min = Rml::Math::Clamp(region.Left(), 0, interface.swapchain_width);
+	const int x_max = Rml::Math::Clamp(region.Right(), x_min, interface.swapchain_width);
+	const int y_min = Rml::Math::Clamp(region.Top(), 0, interface.swapchain_height);
+	const int y_max = Rml::Math::Clamp(region.Bottom(), y_min, interface.swapchain_height);
+	interface.scissor.x = x_min;
+	interface.scissor.w = x_max - x_min;
+	interface.scissor.y = y_min;
+	interface.scissor.h = y_max - y_min;
 }
 
 void RenderInterface_SDL_GPU::SetScissorRegion(Rectanglei region)

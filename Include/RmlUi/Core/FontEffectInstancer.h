@@ -31,6 +31,9 @@ public:
 	/// Returns the property specification associated with the instancer.
 	const PropertySpecification& GetPropertySpecification() const;
 
+	/// Returns the set of property IDs that affect texture or glyph generation.
+	const SmallUnorderedSet<PropertyId>& GetVolatileProperties() const { return volatile_properties; }
+
 protected:
 	/// Registers a property for the font effect.
 	/// @param[in] property_name The name of the new property (how it is specified through RCSS).

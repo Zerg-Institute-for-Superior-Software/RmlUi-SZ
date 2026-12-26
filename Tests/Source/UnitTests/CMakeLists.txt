@@ -24,6 +24,7 @@ add_executable(${TARGET_NAME}
 	Filter.cpp
 	FlexFormatting.cpp
 	FontAtlas.cpp
+	FontEffect.cpp
 	Layout.cpp
 	Localization.cpp
 	main.cpp

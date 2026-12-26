@@ -990,3 +990,136 @@ TEST_CASE("animation.transform_interpolation")
 
 	TestsShell::ShutdownShell();
 }
+
+TEST_CASE("transition.reversing_timing")
+{
+	TestsSystemInterface* system_interface = TestsShell::GetTestsSystemInterface();
+	Context* context = TestsShell::GetContext();
+
+	const auto advance_to = [&](double& t, double target_time) {
+		const double step = 0.05;
+		while (t < target_time - 1e-6)
+		{
+			t = Math::Min(t + step, target_time);
+			system_interface->SetManualTime(t);
+			context->Update();
+		}
+	};
+
+	SUBCASE("50% reversal, double reversal, and third-target full duration (CSS Transitions Level 1 §3)")
+	{
+		static const String rml = R"(<rml><head><style>
+			body { width: 400px; height: 400px; }
+			div { width: 100px; height: 100px; opacity: 0; transition: opacity 1s; }
+			div.on { opacity: 1; }
+			div.third { opacity: 0.2; }
+		</style></head><body><div id="box"/></body></rml>)";
+
+		double t = 0.0;
+		system_interface->SetManualTime(t);
+		ElementDocument* doc = context->LoadDocumentFromMemory(rml);
+		REQUIRE(doc);
+		doc->Show();
+		Element* box = doc->GetElementById("box");
+		REQUIRE(box);
+
+		// Forward 0 -> 1 for 0.5s (progress = 0.5, factor = 1.0).
+		box->SetClass("on", true);
+		context->Update();
+		advance_to(t, 0.5);
+		CHECK(box->GetProperty<float>("opacity") == doctest::Approx(0.5f).epsilon(0.02f));
+
+		// Reverse 1 -> 0 at 50%: shortening factor = 0.5, duration = 0.5s.
+		box->SetClass("on", false);
+		context->Update();
+		advance_to(t, 0.7); // 0.2s elapsed out of 0.5s => progress = 0.4, opacity = 0.5 -> 0.3
+		CHECK(box->GetProperty<float>("opacity") == doctest::Approx(0.3f).epsilon(0.02f));
+
+		// Double reverse back to 1: new_factor = |0.4 * 0.5 + (1 - 0.5)| = 0.7, duration = 0.7s.
+		box->SetClass("on", true);
+		context->Update();
+		advance_to(t, 1.05); // 0.35s elapsed out of 0.7s => halfway between 0.3 and 1.0 => 0.65
+		CHECK(box->GetProperty<float>("opacity") == doctest::Approx(0.65f).epsilon(0.02f));
+		advance_to(t, 1.45); // past 0.7 + 0.7 = 1.4s => complete at 1.0
+		CHECK(box->GetProperty<float>("opacity") == doctest::Approx(1.0f).epsilon(0.01f));
+
+		// Non-reversal to a 3rd target mid-flight uses full 1.0s duration.
+		box->SetClass("on", false);
+		context->Update();
+		advance_to(t, 1.95); // halfway back: opacity = 0.5
+		CHECK(box->GetProperty<float>("opacity") == doctest::Approx(0.5f).epsilon(0.02f));
+
+		box->SetClass("third", true); // target = 0.2 (not reversing to 1.0!)
+		context->Update();
+		advance_to(t, 2.45); // 0.5s out of full 1.0s => halfway from 0.5 to 0.2 => 0.35
+		CHECK(box->GetProperty<float>("opacity") == doctest::Approx(0.35f).epsilon(0.02f));
+		advance_to(t, 3.0);
+		CHECK(box->GetProperty<float>("opacity") == doctest::Approx(0.2f).epsilon(0.01f));
+
+		doc->Close();
+	}
+
+	SUBCASE("Overshooting tween clamps reversing shortening factor to [0, 1]")
+	{
+		static const String rml = R"(<rml><head><style>
+			body { width: 400px; height: 400px; }
+			div { width: 100px; height: 100px; left: 0px; transition: left 1s back-out; }
+			div.on { left: 100px; }
+		</style></head><body><div id="box"/></body></rml>)";
+
+		double t = 0.0;
+		system_interface->SetManualTime(t);
+		ElementDocument* doc = context->LoadDocumentFromMemory(rml);
+		REQUIRE(doc);
+		doc->Show();
+		Element* box = doc->GetElementById("box");
+		REQUIRE(box);
+
+		box->SetClass("on", true);
+		context->Update();
+		advance_to(t, 0.7); // back-out overshoots > 100px here
+		CHECK(box->GetProperty<float>("left") > 100.f);
+
+		// Reverse: shortening factor must be clamped <= 1.0, so return completes within 1.0s.
+		box->SetClass("on", false);
+		context->Update();
+		advance_to(t, 1.75);
+		CHECK(box->GetProperty<float>("left") == doctest::Approx(0.f).epsilon(0.5f));
+
+		doc->Close();
+	}
+
+	SUBCASE("Reverting during positive delay cancels transition cleanly")
+	{
+		static const String rml = R"(<rml><head><style>
+			body { width: 400px; height: 400px; }
+			div { width: 100px; height: 100px; opacity: 0; transition: opacity 1s 0.5s; }
+			div.on { opacity: 1; }
+		</style></head><body><div id="box"/></body></rml>)";
+
+		double t = 0.0;
+		system_interface->SetManualTime(t);
+		ElementDocument* doc = context->LoadDocumentFromMemory(rml);
+		REQUIRE(doc);
+		doc->Show();
+		Element* box = doc->GetElementById("box");
+		REQUIRE(box);
+
+		box->SetClass("on", true);
+		context->Update();
+		advance_to(t, 0.2); // still inside 0.5s delay
+		CHECK(box->GetProperty<float>("opacity") == doctest::Approx(0.f));
+
+		// Revert before delay ends: pending transition must cancel, never jumping to 1 later.
+		box->SetClass("on", false);
+		context->Update();
+		advance_to(t, 1.0);
+		CHECK(box->GetProperty<float>("opacity") == doctest::Approx(0.f));
+		advance_to(t, 2.0);
+		CHECK(box->GetProperty<float>("opacity") == doctest::Approx(0.f));
+
+		doc->Close();
+	}
+
+	TestsShell::ShutdownShell();
+}

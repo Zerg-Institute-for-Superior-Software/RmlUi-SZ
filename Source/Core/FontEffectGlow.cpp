@@ -132,10 +132,10 @@ FontEffectGlowInstancer::~FontEffectGlowInstancer() {}
 SharedPtr<FontEffect> FontEffectGlowInstancer::InstanceFontEffect(const String& /*name*/, const PropertyDictionary& properties)
 {
 	Vector2i offset;
-	int width_outline = properties.GetProperty(id_width_outline)->Get<int>();
-	int width_blur = properties.GetProperty(id_width_blur)->Get<int>();
-	offset.x = properties.GetProperty(id_offset_x)->Get<int>();
-	offset.y = properties.GetProperty(id_offset_y)->Get<int>();
+	const int width_outline = Math::RoundToInteger(properties.GetProperty(id_width_outline)->GetNumericValue().number);
+	int width_blur = Math::RoundToInteger(properties.GetProperty(id_width_blur)->GetNumericValue().number);
+	offset.x = Math::RoundToInteger(properties.GetProperty(id_offset_x)->GetNumericValue().number);
+	offset.y = Math::RoundToInteger(properties.GetProperty(id_offset_y)->GetNumericValue().number);
 	Colourb color = properties.GetProperty(id_color)->Get<Colourb>();
 
 	if (width_blur < 0)

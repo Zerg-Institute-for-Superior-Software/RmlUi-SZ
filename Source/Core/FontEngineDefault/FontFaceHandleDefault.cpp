@@ -84,6 +84,16 @@ int FontFaceHandleDefault::GetStringWidth(StringView string, const TextShapingCo
 	return Math::Max(width, 0);
 }
 
+static bool FontEffectsMatch(const FontEffect* a, const FontEffect* b)
+{
+	if (a == b)
+		return true;
+	if (!a || !b)
+		return false;
+	return a->GetFingerprint() == b->GetFingerprint() && a->GetColour() == b->GetColour() && a->GetLayer() == b->GetLayer() &&
+		a->HasUniqueTexture() == b->HasUniqueTexture();
+}
+
 int FontFaceHandleDefault::GenerateLayerConfiguration(const FontEffectList& font_effects)
 {
 	if (font_effects.empty())
@@ -111,7 +121,7 @@ int FontFaceHandleDefault::GenerateLayerConfiguration(const FontEffectList& font
 
 			// If the ith layer's effect doesn't match the equivalent effect, then this
 			// configuration can't match.
-			if (configuration[i]->GetFontEffect() != font_effects[effect_index].get())
+			if (!FontEffectsMatch(configuration[i]->GetFontEffect(), font_effects[effect_index].get()))
 				break;
 
 			// Check the next one ...
@@ -399,8 +409,8 @@ FontFaceLayer* FontFaceHandleDefault::GetOrCreateLayer(const SharedPtr<const Fon
 {
 	// Search for the font effect layer first, it may have been instanced before as part of a different configuration.
 	const FontEffect* font_effect_ptr = font_effect.get();
-	auto it =
-		std::find_if(layers.begin(), layers.end(), [font_effect_ptr](const EffectLayerPair& pair) { return pair.font_effect == font_effect_ptr; });
+	auto it = std::find_if(layers.begin(), layers.end(),
+		[font_effect_ptr](const EffectLayerPair& pair) { return FontEffectsMatch(pair.font_effect, font_effect_ptr); });
 
 	if (it != layers.end())
 		return it->layer.get();

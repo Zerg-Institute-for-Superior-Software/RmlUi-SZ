@@ -8255,6 +8255,7 @@ void RenderInterface_DX12::SetScissor(Rml::Rectanglei region, bool vertically_fl
 				m_p_command_graphics_list->RSSetScissorRects(1, &disable_scissor);
 			}
 
+			m_scissor = region;
 			return;
 		}
 	}

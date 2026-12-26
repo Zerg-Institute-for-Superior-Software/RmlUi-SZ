@@ -3505,6 +3505,7 @@ void RenderInterface_VK::SetScissor(Rml::Rectanglei region)
 				vkCmdSetScissor(m_p_current_command_buffer, 0, 1, &m_scissor_original);
 			}
 
+			m_scissor = region;
 			return;
 		}
 	}

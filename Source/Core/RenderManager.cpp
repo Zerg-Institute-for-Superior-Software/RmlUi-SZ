@@ -47,11 +47,13 @@ void RenderManager::PrepareRender(Vector2i dimensions)
 	const RenderState default_state;
 	RMLUI_ASSERT(state.clip_mask_list == default_state.clip_mask_list);
 	RMLUI_ASSERT(state.scissor_region == default_state.scissor_region);
+	RMLUI_ASSERT(applied_scissor_region == default_state.scissor_region);
 	RMLUI_ASSERT(state.transform == default_state.transform);
 	RMLUI_ASSERTMSG(render_stack.empty(), "Unbalanced render stack detected, ensure every PushLayer call has a corresponding call to PopLayer.");
 #endif
 
 	SetViewport(dimensions);
+	applied_scissor_region = Rectanglei::MakeInvalid();
 	frame_stats = {};
 	layer_bounds_stack.clear();
 	clip_mask_dirty = false;
@@ -102,20 +104,29 @@ void RenderManager::DisableScissorRegion()
 	SetScissorRegion(Rectanglei::MakeInvalid());
 }
 
-void RenderManager::SetScissorRegion(Rectanglei new_region)
+void RenderManager::ApplyScissorRegion(Rectanglei region)
 {
-	const bool old_scissor_enable = state.scissor_region.Valid();
-	const bool new_scissor_enable = new_region.Valid();
+	const bool old_scissor_enable = applied_scissor_region.Valid();
+	const bool new_scissor_enable = region.Valid();
 
 	if (new_scissor_enable != old_scissor_enable)
 		render_interface->EnableScissorRegion(new_scissor_enable);
 
-	if (new_scissor_enable)
-	{
-		new_region = new_region.Intersect(Rectanglei::FromSize(viewport_dimensions));
+	if (new_scissor_enable && region != applied_scissor_region)
+		render_interface->SetScissorRegion(region);
 
-		if (new_region != state.scissor_region)
-			render_interface->SetScissorRegion(new_region);
+	applied_scissor_region = region;
+}
+
+void RenderManager::SetScissorRegion(Rectanglei new_region)
+{
+	if (new_region.Valid())
+	{
+		const Vector2i vp = Math::Max(viewport_dimensions, Vector2i(0));
+		new_region.p0 = Math::Clamp(new_region.p0, Vector2i(0), vp);
+		new_region.p1 = Math::Clamp(new_region.p1, new_region.p0, vp);
+		if (new_region.Width() <= 0 || new_region.Height() <= 0)
+			new_region = Rectanglei::FromPositionSize(Vector2i(0), Vector2i(0));
 	}
 
 	if (new_region != state.scissor_region)
@@ -123,6 +134,10 @@ void RenderManager::SetScissorRegion(Rectanglei new_region)
 		state.scissor_region = new_region;
 		clip_state_version += 1;
 	}
+
+	// Never submit zero-area scissors to the backend; Render() and CompositeLayers() cull when IsScissorEmpty().
+	if (!new_region.Valid() || (new_region.Width() > 0 && new_region.Height() > 0))
+		ApplyScissorRegion(new_region);
 }
 
 Rectanglei RenderManager::GetScissorRegion() const
@@ -235,6 +250,12 @@ void RenderManager::ApplyClipMask(const ClipMaskGeometryList& clip_elements)
 	{
 		frame_stats.applied_clip_masks += 1;
 		const Matrix4f initial_transform = state.transform;
+		const Rectanglei saved_scissor = applied_scissor_region;
+
+		// Temporarily disable scissor while updating the stencil buffer so a narrow child scissor
+		// cannot clip stencil clears or ancestor clip mask writes needed by subsequent siblings.
+		if (saved_scissor.Valid())
+			ApplyScissorRegion(Rectanglei::MakeInvalid());
 
 		for (const ClipMaskGeometry& element_clip : clip_elements)
 		{
@@ -243,6 +264,9 @@ void RenderManager::ApplyClipMask(const ClipMaskGeometryList& clip_elements)
 			if (CompiledGeometryHandle handle = GetCompiledGeometryHandle(element_clip.geometry->resource_handle))
 				render_interface->RenderToClipMask(element_clip.operation, handle, element_clip.absolute_offset);
 		}
+
+		if (saved_scissor.Valid())
+			ApplyScissorRegion(saved_scissor);
 
 		// Apply the initially set transform in case it was changed.
 		SetTransform(&initial_transform);
