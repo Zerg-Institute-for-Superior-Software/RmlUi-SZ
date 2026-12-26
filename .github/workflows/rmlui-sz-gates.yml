@@ -113,7 +113,7 @@ jobs:
           cmake --build Build --target rmlui_unit_tests rmlui_sz_bench --parallel
       - name: 'Run RmlUi-SZ unit tests'
         run: |
-          ctest --test-dir Build --output-on-failure -j 4
+          ctest --test-dir Build -E 'rmlui_benchmarks' --output-on-failure -j 4
       - name: 'Run RmlUi-SZ benchmark smoke gate'
         run: |
           exe=./Build/rmlui_sz_bench

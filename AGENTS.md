@@ -30,7 +30,7 @@ cmake -S . -B Build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
   -DRMLUI_WARNINGS_AS_ERRORS=ON \
   -DCMAKE_TOOLCHAIN_FILE="<path-to-vcpkg>/scripts/buildsystems/vcpkg.cmake"
 cmake --build Build --target rmlui_unit_tests --parallel
-ctest --test-dir Build --output-on-failure -j 8
+ctest --test-dir Build -E 'rmlui_benchmarks' --output-on-failure -j 8
 ```
 
 ### Linux / macOS (GCC or Clang + Ninja)
@@ -40,7 +40,7 @@ cmake -S . -B Build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
   -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=ON -DRMLUI_BACKEND=GLFW_GL3 \
   -DRMLUI_WARNINGS_AS_ERRORS=ON
 cmake --build Build --target rmlui_unit_tests --parallel
-ctest --test-dir Build --output-on-failure -j 8
+ctest --test-dir Build -E 'rmlui_benchmarks' --output-on-failure -j 8
 ```
 
 ### Sanitizers (Clang ASan + UBSan + LSan)

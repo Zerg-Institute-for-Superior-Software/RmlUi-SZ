@@ -30,68 +30,105 @@
 static std::atomic<bool> g_track_allocs{false};
 static std::atomic<uint64_t> g_alloc_count{0};
 
-void* operator new(std::size_t size)
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define RMLUI_SZ_BENCH_HAS_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#define RMLUI_SZ_BENCH_HAS_SANITIZER 1
+#endif
+#endif
+
+#if !defined(RMLUI_SZ_BENCH_HAS_SANITIZER)
+
+#if defined(__GNUC__) && !defined(__clang__)
+#define RMLUI_SZ_BENCH_NOINLINE __attribute__((noinline, noipa))
+#elif defined(__clang__)
+#define RMLUI_SZ_BENCH_NOINLINE __attribute__((noinline))
+#else
+#define RMLUI_SZ_BENCH_NOINLINE
+#endif
+
+static RMLUI_SZ_BENCH_NOINLINE void* BenchAllocBytes(std::size_t size) noexcept
 {
 	if (g_track_allocs.load(std::memory_order_relaxed))
 		g_alloc_count.fetch_add(1, std::memory_order_relaxed);
-	if (size == 0)
-		size = 1;
-	void* p = std::malloc(size);
+	return std::malloc(size == 0 ? 1 : size);
+}
+
+static RMLUI_SZ_BENCH_NOINLINE void BenchFreeBytes(void* ptr) noexcept
+{
+	std::free(ptr);
+}
+
+RMLUI_SZ_BENCH_NOINLINE void* operator new(std::size_t size)
+{
+	void* p = BenchAllocBytes(size);
 	if (!p)
 		throw std::bad_alloc();
 	return p;
 }
 
-void* operator new[](std::size_t size)
+RMLUI_SZ_BENCH_NOINLINE void* operator new[](std::size_t size)
 {
 	return ::operator new(size);
 }
 
-void operator delete(void* ptr) noexcept
+RMLUI_SZ_BENCH_NOINLINE void* operator new(std::size_t size, const std::nothrow_t&) noexcept
 {
-	std::free(ptr);
+	return BenchAllocBytes(size);
 }
 
-void operator delete[](void* ptr) noexcept
+RMLUI_SZ_BENCH_NOINLINE void* operator new[](std::size_t size, const std::nothrow_t&) noexcept
 {
-	std::free(ptr);
+	return BenchAllocBytes(size);
 }
 
-void operator delete(void* ptr, std::size_t) noexcept
+RMLUI_SZ_BENCH_NOINLINE void operator delete(void* ptr) noexcept
 {
-	std::free(ptr);
+	BenchFreeBytes(ptr);
 }
 
-void operator delete[](void* ptr, std::size_t) noexcept
+RMLUI_SZ_BENCH_NOINLINE void operator delete[](void* ptr) noexcept
 {
-	std::free(ptr);
+	BenchFreeBytes(ptr);
+}
+
+RMLUI_SZ_BENCH_NOINLINE void operator delete(void* ptr, std::size_t) noexcept
+{
+	BenchFreeBytes(ptr);
+}
+
+RMLUI_SZ_BENCH_NOINLINE void operator delete[](void* ptr, std::size_t) noexcept
+{
+	BenchFreeBytes(ptr);
+}
+
+RMLUI_SZ_BENCH_NOINLINE void operator delete(void* ptr, const std::nothrow_t&) noexcept
+{
+	BenchFreeBytes(ptr);
+}
+
+RMLUI_SZ_BENCH_NOINLINE void operator delete[](void* ptr, const std::nothrow_t&) noexcept
+{
+	BenchFreeBytes(ptr);
 }
 
 #if __cpp_aligned_new >= 201606L
-void* operator new(std::size_t size, std::align_val_t al)
+static RMLUI_SZ_BENCH_NOINLINE void* BenchAllocAlignedBytes(std::size_t size, std::size_t alignment) noexcept
 {
 	if (g_track_allocs.load(std::memory_order_relaxed))
 		g_alloc_count.fetch_add(1, std::memory_order_relaxed);
-	std::size_t alignment = static_cast<std::size_t>(al);
 	if (alignment < sizeof(void*))
 		alignment = sizeof(void*);
 	std::size_t rounded = ((size == 0 ? 1 : size) + alignment - 1) & ~(alignment - 1);
 #if defined(_MSC_VER)
-	void* p = _aligned_malloc(rounded, alignment);
+	return _aligned_malloc(rounded, alignment);
 #else
-	void* p = std::aligned_alloc(alignment, rounded);
+	return std::aligned_alloc(alignment, rounded);
 #endif
-	if (!p)
-		throw std::bad_alloc();
-	return p;
 }
 
-void* operator new[](std::size_t size, std::align_val_t al)
-{
-	return ::operator new(size, al);
-}
-
-void operator delete(void* ptr, std::align_val_t) noexcept
+static RMLUI_SZ_BENCH_NOINLINE void BenchFreeAlignedBytes(void* ptr) noexcept
 {
 #if defined(_MSC_VER)
 	_aligned_free(ptr);
@@ -100,21 +137,61 @@ void operator delete(void* ptr, std::align_val_t) noexcept
 #endif
 }
 
-void operator delete[](void* ptr, std::align_val_t al) noexcept
+RMLUI_SZ_BENCH_NOINLINE void* operator new(std::size_t size, std::align_val_t al)
+{
+	void* p = BenchAllocAlignedBytes(size, static_cast<std::size_t>(al));
+	if (!p)
+		throw std::bad_alloc();
+	return p;
+}
+
+RMLUI_SZ_BENCH_NOINLINE void* operator new[](std::size_t size, std::align_val_t al)
+{
+	return ::operator new(size, al);
+}
+
+RMLUI_SZ_BENCH_NOINLINE void* operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept
+{
+	return BenchAllocAlignedBytes(size, static_cast<std::size_t>(al));
+}
+
+RMLUI_SZ_BENCH_NOINLINE void* operator new[](std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept
+{
+	return BenchAllocAlignedBytes(size, static_cast<std::size_t>(al));
+}
+
+RMLUI_SZ_BENCH_NOINLINE void operator delete(void* ptr, std::align_val_t) noexcept
+{
+	BenchFreeAlignedBytes(ptr);
+}
+
+RMLUI_SZ_BENCH_NOINLINE void operator delete[](void* ptr, std::align_val_t al) noexcept
 {
 	::operator delete(ptr, al);
 }
 
-void operator delete(void* ptr, std::size_t, std::align_val_t al) noexcept
+RMLUI_SZ_BENCH_NOINLINE void operator delete(void* ptr, std::size_t, std::align_val_t al) noexcept
 {
 	::operator delete(ptr, al);
 }
 
-void operator delete[](void* ptr, std::size_t, std::align_val_t al) noexcept
+RMLUI_SZ_BENCH_NOINLINE void operator delete[](void* ptr, std::size_t, std::align_val_t al) noexcept
+{
+	::operator delete(ptr, al);
+}
+
+RMLUI_SZ_BENCH_NOINLINE void operator delete(void* ptr, std::align_val_t al, const std::nothrow_t&) noexcept
+{
+	::operator delete(ptr, al);
+}
+
+RMLUI_SZ_BENCH_NOINLINE void operator delete[](void* ptr, std::align_val_t al, const std::nothrow_t&) noexcept
 {
 	::operator delete(ptr, al);
 }
 #endif
+
+#endif // !defined(RMLUI_SZ_BENCH_HAS_SANITIZER)
 
 // Prevent dead-code elimination
 static volatile uint64_t g_sink = 0;
