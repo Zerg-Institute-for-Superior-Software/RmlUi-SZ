@@ -117,7 +117,7 @@ private:
 template <typename T>
 class RMLUICORE_API EnableObserverPtr {
 public:
-	ObserverPtr<T> GetObserverPtr()
+	RMLUI_NODISCARD ObserverPtr<T> GetObserverPtr()
 	{
 		InitializeBlock();
 		return ObserverPtr<T>(block);

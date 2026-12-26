@@ -64,21 +64,21 @@ public:
 	/// Creates a new, empty document and places it into this context.
 	/// @param[in] instancer_name The name of the instancer used to create the document.
 	/// @return The new document, or nullptr if no document could be created.
-	ElementDocument* CreateDocument(const String& instancer_name = "body");
+	RMLUI_NODISCARD ElementDocument* CreateDocument(const String& instancer_name = "body");
 	/// Load a document into the context.
 	/// @param[in] document_path The path to the document to load. The path is passed directly to the file interface which is used to load the file.
 	/// The default file interface accepts both absolute paths and paths relative to the working directory.
 	/// @return The loaded document, or nullptr if no document was loaded.
-	ElementDocument* LoadDocument(const String& document_path);
+	RMLUI_NODISCARD ElementDocument* LoadDocument(const String& document_path);
 	/// Load a document into the context.
 	/// @param[in] document_stream The opened stream, ready to read.
 	/// @return The loaded document, or nullptr if no document was loaded.
-	ElementDocument* LoadDocument(Stream* document_stream);
+	RMLUI_NODISCARD ElementDocument* LoadDocument(Stream* document_stream);
 	/// Load a document into the context.
 	/// @param[in] document_rml The string containing the document RML.
 	/// @param[in] source_url Optional string used to set the document's source URL, or naming the document for log messages.
 	/// @return The loaded document, or nullptr if no document was loaded.
-	ElementDocument* LoadDocumentFromMemory(const String& document_rml, const String& source_url = "");
+	RMLUI_NODISCARD ElementDocument* LoadDocumentFromMemory(const String& document_rml, const String& source_url = "");
 	/// Unload the given document.
 	/// @param[in] document The document to unload.
 	/// @note The destruction of the document is deferred until the next call to Context::Update().
@@ -107,11 +107,11 @@ public:
 	/// Returns the first document in the context with the given id.
 	/// @param[in] id The id of the desired document.
 	/// @return The document (if it was found), or nullptr if no document exists with the ID.
-	ElementDocument* GetDocument(const String& id);
+	RMLUI_NODISCARD ElementDocument* GetDocument(const String& id);
 	/// Returns a document in the context by index.
 	/// @param[in] index The index of the desired document.
 	/// @return The document (if one exists with this index), or nullptr if the index was invalid.
-	ElementDocument* GetDocument(int index);
+	RMLUI_NODISCARD ElementDocument* GetDocument(int index);
 	/// Returns the number of documents in the context.
 	int GetNumDocuments() const;
 
@@ -263,12 +263,13 @@ public:
 	/// @param[in] allow_missing_variables If true, allows variables to be bound after document load. Views referencing
 	///            not-yet-bound variables will silently produce default values until the variable is bound and dirtied.
 	/// @return A constructor for the data model, or empty if it could not be created.
-	DataModelConstructor CreateDataModel(const String& name, DataTypeRegister* data_type_register = nullptr, bool allow_missing_variables = false);
+	RMLUI_NODISCARD DataModelConstructor CreateDataModel(const String& name, DataTypeRegister* data_type_register = nullptr,
+		bool allow_missing_variables = false);
 	/// Retrieves the constructor for an existing data model.
 	/// The returned constructor can be used to add additional bindings to an existing model.
 	/// @param[in] name The name of the data model.
 	/// @return A constructor for the data model, or empty if it could not be found.
-	DataModelConstructor GetDataModel(const String& name);
+	RMLUI_NODISCARD DataModelConstructor GetDataModel(const String& name);
 	/// Retrieves all data models in this context.
 	/// @return A map of all data models in this context, keyed by their name.
 	UnorderedMap<String, DataModelConstructor> GetDataModels() const;

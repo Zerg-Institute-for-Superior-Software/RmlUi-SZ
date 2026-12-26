@@ -30,7 +30,7 @@ public:
 	~StyleSheet();
 
 	/// Combines this style sheet with another one, producing a new sheet.
-	UniquePtr<StyleSheet> CombineStyleSheet(const StyleSheet& sheet) const;
+	RMLUI_NODISCARD UniquePtr<StyleSheet> CombineStyleSheet(const StyleSheet& sheet) const;
 	/// Merges another style sheet into this.
 	void MergeStyleSheet(const StyleSheet& sheet);
 

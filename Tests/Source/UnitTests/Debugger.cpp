@@ -85,7 +85,7 @@ TEST_CASE("debugger.unload_documents")
 	Context* context = TestsShell::GetContext(false);
 	Rml::Debugger::Initialise(context);
 
-	context->LoadDocument("assets/demo.rml");
+	REQUIRE(context->LoadDocument("assets/demo.rml") != nullptr);
 	TestsShell::RenderLoop();
 
 	// Closing documents from the debugger plugin is not allowed.

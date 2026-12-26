@@ -50,7 +50,7 @@ public:
 	/// @param[in] render_manager The render manager used for the new context.
 	/// @param[in] text_input_handler The text input handler used for the new context.
 	/// @return The new context, or nullptr if no context could be created.
-	static ContextPtr InstanceContext(const String& name, RenderManager* render_manager, TextInputHandler* text_input_handler);
+	RMLUI_NODISCARD static ContextPtr InstanceContext(const String& name, RenderManager* render_manager, TextInputHandler* text_input_handler);
 
 	/// Registers a non-owning pointer to the element instancer that will be used to instance an element when the specified tag is encountered.
 	/// @param[in] name Name of the instancer; elements with this as their tag will use this instancer.
@@ -67,7 +67,7 @@ public:
 	/// @param[in] tag The tag of the element to be instanced.
 	/// @param[in] attributes The attributes to instance the element with.
 	/// @return The instanced element, or nullptr if the instancing failed.
-	static ElementPtr InstanceElement(Element* parent, const String& instancer, const String& tag, const XMLAttributes& attributes);
+	RMLUI_NODISCARD static ElementPtr InstanceElement(Element* parent, const String& instancer, const String& tag, const XMLAttributes& attributes);
 
 	/// Instances a text element containing a string.
 	/// More than one element may be instanced if the string contains RML or RML is introduced during translation.
@@ -85,7 +85,7 @@ public:
 	/// @param[in] stream The stream to instance from.
 	/// @param[in] document_base_tag The tag used to wrap the document, eg. 'rml'.
 	/// @return The instanced document, or nullptr if an error occurred.
-	static ElementPtr InstanceDocumentStream(Context* context, Stream* stream, const String& document_base_tag);
+	RMLUI_NODISCARD static ElementPtr InstanceDocumentStream(Context* context, Stream* stream, const String& document_base_tag);
 
 	/// Registers a non-owning pointer to an instancer that will be used to instance decorators.
 	/// @param[in] name The name of the decorator the instancer will be called for.
@@ -120,15 +120,15 @@ public:
 	/// Creates a style sheet from a user-generated string.
 	/// @param[in] string The contents of the style sheet.
 	/// @return A pointer to the newly created style sheet.
-	static SharedPtr<StyleSheetContainer> InstanceStyleSheetString(const String& string);
+	RMLUI_NODISCARD static SharedPtr<StyleSheetContainer> InstanceStyleSheetString(const String& string);
 	/// Creates a style sheet from a file.
 	/// @param[in] file_name The location of the style sheet file.
 	/// @return A pointer to the newly created style sheet.
-	static SharedPtr<StyleSheetContainer> InstanceStyleSheetFile(const String& file_name);
+	RMLUI_NODISCARD static SharedPtr<StyleSheetContainer> InstanceStyleSheetFile(const String& file_name);
 	/// Creates a style sheet from a Stream.
 	/// @param[in] stream A pointer to the stream containing the style sheet's contents.
 	/// @return A pointer to the newly created style sheet.
-	static SharedPtr<StyleSheetContainer> InstanceStyleSheetStream(Stream* stream);
+	RMLUI_NODISCARD static SharedPtr<StyleSheetContainer> InstanceStyleSheetStream(Stream* stream);
 	/// Clears the style sheet cache. This will force style sheets to be reloaded.
 	static void ClearStyleSheetCache();
 	/// Clears the template cache. This will force templates to be reloaded.
@@ -145,7 +145,7 @@ public:
 	/// @param[in] parameters Additional parameters for this event.
 	/// @param[in] interruptible If the event propagation can be stopped.
 	/// @return The instanced event.
-	static EventPtr InstanceEvent(Element* target, EventId id, const String& type, const Dictionary& parameters, bool interruptible);
+	RMLUI_NODISCARD static EventPtr InstanceEvent(Element* target, EventId id, const String& type, const Dictionary& parameters, bool interruptible);
 
 	/// Register the instancer to be used for all event listeners, or nullptr to clear an existing instancer.
 	/// @lifetime The instancer must be kept alive until after the call to Rml::Shutdown, or until a new instancer is set.
@@ -154,7 +154,7 @@ public:
 	/// @param[in] value The parameters to the event listener.
 	/// @param[in] element The element that initiates the call to the instancer.
 	/// @return The instanced event listener.
-	static EventListener* InstanceEventListener(const String& value, Element* element);
+	RMLUI_NODISCARD static EventListener* InstanceEventListener(const String& value, Element* element);
 
 	/// Register an instancer for data views.
 	/// Structural views start a special XML parsing procedure when encountering a declaration of the view. Instead of instancing
@@ -172,10 +172,10 @@ public:
 	static void RegisterDataControllerInstancer(DataControllerInstancer* instancer, const String& type_name);
 
 	/// Instance the data view with the given type name.
-	static DataViewPtr InstanceDataView(const String& type_name, Element* element);
+	RMLUI_NODISCARD static DataViewPtr InstanceDataView(const String& type_name, Element* element);
 
 	/// Instance the data controller with the given type name.
-	static DataControllerPtr InstanceDataController(const String& type_name, Element* element);
+	RMLUI_NODISCARD static DataControllerPtr InstanceDataController(const String& type_name, Element* element);
 
 	/// Returns true if the given type name is a structural data view.
 	static bool IsStructuralDataView(const String& type_name);

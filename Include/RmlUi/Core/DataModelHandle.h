@@ -35,7 +35,7 @@ public:
 	explicit DataModelConstructor(DataModel* model);
 
 	// Return a handle to the data model being constructed, which can later be used to synchronize variables and update the model.
-	DataModelHandle GetModelHandle() const;
+	RMLUI_NODISCARD DataModelHandle GetModelHandle() const;
 
 	// Bind a data variable.
 	// @note For non-builtin types, make sure they first have been registered with the appropriate 'Register...()' functions.
@@ -76,7 +76,7 @@ public:
 	// @note The type applies to every data model associated with the current Context.
 	// @return A handle which can be used to register struct members.
 	template <typename T>
-	StructHandle<T> RegisterStruct();
+	RMLUI_NODISCARD StructHandle<T> RegisterStruct();
 
 	// Register a user-declared VariableDefinition to describe a custom type behavior.
 	template <typename T>

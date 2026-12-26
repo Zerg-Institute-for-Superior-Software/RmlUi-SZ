@@ -22,7 +22,7 @@ public:
 	/// Opens a file.
 	/// @param path The path to the file to open.
 	/// @return A valid file handle, or nullptr on failure
-	virtual FileHandle Open(const String& path) = 0;
+	RMLUI_NODISCARD virtual FileHandle Open(const String& path) = 0;
 	/// Closes a previously opened file.
 	/// @param file The file handle previously opened through Open().
 	virtual void Close(FileHandle file) = 0;
@@ -55,7 +55,7 @@ public:
 	/// @param path The path to the file to load.
 	/// @param out_data The string contents of the file.
 	/// @return True on success.
-	virtual bool LoadFile(const String& path, String& out_data);
+	RMLUI_NODISCARD virtual bool LoadFile(const String& path, String& out_data);
 };
 
 } // namespace Rml

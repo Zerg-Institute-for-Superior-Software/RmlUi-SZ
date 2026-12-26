@@ -37,7 +37,7 @@ public:
 	/// @return An application-specified handle to the geometry, or zero if it could not be compiled.
 	/// @lifetime The pointed-to vertex and index data are guaranteed to be valid and immutable until ReleaseGeometry()
 	/// is called with the geometry handle returned here.
-	virtual CompiledGeometryHandle CompileGeometry(Span<const Vertex> vertices, Span<const int> indices) = 0;
+	RMLUI_NODISCARD virtual CompiledGeometryHandle CompileGeometry(Span<const Vertex> vertices, Span<const int> indices) = 0;
 	/// Called by RmlUi when it wants to render geometry.
 	/// @param[in] geometry The geometry to render.
 	/// @param[in] translation The translation to apply to the geometry.
@@ -51,12 +51,12 @@ public:
 	/// @param[out] texture_dimensions The dimensions of the loaded texture, which must be set by the application.
 	/// @param[in] source The application-defined image source, joined with the path of the referencing document.
 	/// @return An application-specified handle identifying the texture, or zero if it could not be loaded.
-	virtual TextureHandle LoadTexture(Vector2i& texture_dimensions, const String& source) = 0;
+	RMLUI_NODISCARD virtual TextureHandle LoadTexture(Vector2i& texture_dimensions, const String& source) = 0;
 	/// Called by RmlUi when a texture is required to be generated from a sequence of pixels in memory.
 	/// @param[in] source The raw texture data. Each pixel is made up of four 8-bit values, red, green, blue, and premultiplied alpha, in that order.
 	/// @param[in] source_dimensions The dimensions, in pixels, of the source data.
 	/// @return An application-specified handle identifying the texture, or zero if it could not be generated.
-	virtual TextureHandle GenerateTexture(Span<const byte> source, Vector2i source_dimensions) = 0;
+	RMLUI_NODISCARD virtual TextureHandle GenerateTexture(Span<const byte> source, Vector2i source_dimensions) = 0;
 	/// Called by RmlUi when a loaded or generated texture is no longer required.
 	/// @param[in] texture The texture handle to release.
 	virtual void ReleaseTexture(TextureHandle texture) = 0;
@@ -109,17 +109,17 @@ public:
 	/// Called by RmlUi when it wants to store the current layer as a new texture to be rendered later with geometry.
 	/// @return An application-specified handle to the new texture.
 	/// @note The texture should be extracted using the bounds defined by the active scissor region, thereby matching its size.
-	virtual TextureHandle SaveLayerAsTexture();
+	RMLUI_NODISCARD virtual TextureHandle SaveLayerAsTexture();
 
 	/// Called by RmlUi when it wants to store the current layer as a mask image, to be applied later as a filter.
 	/// @return An application-specified handle to a new filter representing the stored mask image.
-	virtual CompiledFilterHandle SaveLayerAsMaskImage();
+	RMLUI_NODISCARD virtual CompiledFilterHandle SaveLayerAsMaskImage();
 
 	/// Called by RmlUi when it wants to compile a new filter.
 	/// @param[in] name The name of the filter.
 	/// @param[in] parameters The list of name-value parameters specified for the filter.
 	/// @return An application-specified handle representing the compiled filter.
-	virtual CompiledFilterHandle CompileFilter(const String& name, const Dictionary& parameters);
+	RMLUI_NODISCARD virtual CompiledFilterHandle CompileFilter(const String& name, const Dictionary& parameters);
 	/// Called by RmlUi when it no longer needs a previously compiled filter.
 	/// @param[in] filter The handle to a previously compiled filter.
 	virtual void ReleaseFilter(CompiledFilterHandle filter);
@@ -128,7 +128,7 @@ public:
 	/// @param[in] name The name of the shader.
 	/// @param[in] parameters The list of name-value parameters specified for the filter.
 	/// @return An application-specified handle representing the shader.
-	virtual CompiledShaderHandle CompileShader(const String& name, const Dictionary& parameters);
+	RMLUI_NODISCARD virtual CompiledShaderHandle CompileShader(const String& name, const Dictionary& parameters);
 	/// Called by RmlUi when it wants to render geometry using the given shader.
 	/// @param[in] shader The handle to a previously compiled shader.
 	/// @param[in] geometry The handle to a previously compiled geometry.

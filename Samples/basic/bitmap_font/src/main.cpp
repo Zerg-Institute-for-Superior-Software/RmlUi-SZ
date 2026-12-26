@@ -43,7 +43,12 @@ int main(int /*argc*/, char** /*argv*/)
 	Rml::SetFontEngineInterface(font_interface.get());
 
 	// RmlUi initialisation.
-	Rml::Initialise();
+	if (!Rml::Initialise())
+	{
+		Backend::Shutdown();
+		Shell::Shutdown();
+		return -1;
+	}
 
 	// Create the main RmlUi context.
 	Rml::Context* context = Rml::CreateContext("main", Rml::Vector2i(window_width, window_height));

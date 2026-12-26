@@ -37,7 +37,12 @@ int main(int /*argc*/, char** /*argv*/)
 	Rml::SetRenderInterface(Backend::GetRenderInterface());
 
 	// RmlUi initialisation.
-	Rml::Initialise();
+	if (!Rml::Initialise())
+	{
+		Backend::Shutdown();
+		Shell::Shutdown();
+		return -1;
+	}
 
 	// Initialise the Lua interface
 	Rml::Lua::Initialise();

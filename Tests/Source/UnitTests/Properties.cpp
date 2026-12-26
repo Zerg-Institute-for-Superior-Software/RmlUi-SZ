@@ -21,7 +21,7 @@ TEST_CASE("Properties")
 	SetRenderInterface(&render_interface);
 	SetSystemInterface(&system_interface);
 
-	Rml::Initialise();
+	REQUIRE(Rml::Initialise());
 
 	Context* context = Rml::CreateContext("main", window_size);
 	ElementDocument* document = context->CreateDocument();
@@ -223,7 +223,7 @@ TEST_CASE("Property.ToString")
 	SetRenderInterface(&render_interface);
 	SetSystemInterface(&system_interface);
 
-	Rml::Initialise();
+	REQUIRE(Rml::Initialise());
 
 	CHECK(Property(5.2f, Unit::CM).ToString() == "5.2cm");
 	CHECK(Property(150, Unit::PERCENT).ToString() == "150%");

@@ -21,7 +21,7 @@ enum class DefaultActionPhase;
  */
 
 /// Initialises RmlUi.
-RMLUICORE_API bool Initialise();
+RMLUI_NODISCARD RMLUICORE_API bool Initialise();
 /// Shutdown RmlUi.
 RMLUICORE_API void Shutdown();
 
@@ -79,7 +79,7 @@ RMLUICORE_API TextInputHandler* GetTextInputHandler();
 ///           Rml::Shutdown. Alternatively, the render interface can be destroyed after all contexts it belongs to have been
 ///           destroyed, and a subsequent call has been made to Rml::ReleaseRenderManagers.
 /// @return A non-owning pointer to the new context, or nullptr if the context could not be created.
-RMLUICORE_API Context* CreateContext(const String& name, Vector2i dimensions, RenderInterface* render_interface = nullptr,
+RMLUI_NODISCARD RMLUICORE_API Context* CreateContext(const String& name, Vector2i dimensions, RenderInterface* render_interface = nullptr,
 	TextInputHandler* text_input_handler = nullptr);
 /// Removes and destroys a context.
 /// @param[in] name The name of the context to remove.
@@ -88,11 +88,11 @@ RMLUICORE_API bool RemoveContext(const String& name);
 /// Fetches a previously constructed context by name.
 /// @param[in] name The name of the desired context.
 /// @return The desired context, or nullptr if no context exists with the given name.
-RMLUICORE_API Context* GetContext(const String& name);
+RMLUI_NODISCARD RMLUICORE_API Context* GetContext(const String& name);
 /// Fetches a context by index.
 /// @param[in] index The index of the desired context. If this is outside the valid range of contexts, it will be clamped.
 /// @return The requested context, or nullptr if no contexts exist.
-RMLUICORE_API Context* GetContext(int index);
+RMLUI_NODISCARD RMLUICORE_API Context* GetContext(int index);
 /// Returns the number of active contexts.
 /// @return The total number of active RmlUi contexts.
 RMLUICORE_API int GetNumContexts();

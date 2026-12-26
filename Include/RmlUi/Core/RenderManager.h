@@ -67,13 +67,13 @@ public:
 	void SetState(const RenderState& next);
 	void ResetState();
 
-	Geometry MakeGeometry(Mesh&& mesh);
+	RMLUI_NODISCARD Geometry MakeGeometry(Mesh&& mesh);
 
-	Texture LoadTexture(const String& source, const String& document_path = String());
-	CallbackTexture MakeCallbackTexture(CallbackTextureFunction callback);
+	RMLUI_NODISCARD Texture LoadTexture(const String& source, const String& document_path = String());
+	RMLUI_NODISCARD CallbackTexture MakeCallbackTexture(CallbackTextureFunction callback);
 
-	CompiledFilter CompileFilter(const String& name, const Dictionary& parameters);
-	CompiledShader CompileShader(const String& name, const Dictionary& parameters);
+	RMLUI_NODISCARD CompiledFilter CompileFilter(const String& name, const Dictionary& parameters);
+	RMLUI_NODISCARD CompiledShader CompileShader(const String& name, const Dictionary& parameters);
 
 	LayerHandle PushLayer();
 	void CompositeLayers(LayerHandle source, LayerHandle destination, BlendMode blend_mode, Span<const CompiledFilterHandle> filters);
@@ -82,7 +82,7 @@ public:
 	LayerHandle GetTopLayer() const;
 	LayerHandle GetNextLayer() const;
 
-	CompiledFilter SaveLayerAsMaskImage();
+	RMLUI_NODISCARD CompiledFilter SaveLayerAsMaskImage();
 
 private:
 	void ApplyClipMask(const ClipMaskGeometryList& clip_elements);

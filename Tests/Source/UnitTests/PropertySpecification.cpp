@@ -47,7 +47,7 @@ TEST_CASE("PropertySpecification.ParsePropertyValues")
 	TestsRenderInterface render_interface;
 	SetRenderInterface(&render_interface);
 	SetSystemInterface(&system_interface);
-	Rml::Initialise();
+	REQUIRE(Rml::Initialise());
 
 	using SplitOption = TestPropertySpecification::SplitOption;
 	using ParsePropertyResult = TestPropertySpecification::ParsePropertyResult;
@@ -222,7 +222,7 @@ TEST_CASE("PropertySpecification.ParsePropertyDeclaration.variables")
 	TestsRenderInterface render_interface;
 	SetRenderInterface(&render_interface);
 	SetSystemInterface(&system_interface);
-	Rml::Initialise();
+	REQUIRE(Rml::Initialise());
 
 	SUBCASE("plain property")
 	{
@@ -291,7 +291,7 @@ TEST_CASE("PropertySpecification.string")
 	TestsRenderInterface render_interface;
 	SetRenderInterface(&render_interface);
 	SetSystemInterface(&system_interface);
-	Rml::Initialise();
+	REQUIRE(Rml::Initialise());
 
 	PropertySpecification specification(1, 0);
 	const PropertyId id = specification.RegisterProperty("name", "", false, false).AddParser("string").GetId();
@@ -347,7 +347,7 @@ TEST_CASE("PropertyParser.Keyword")
 	TestsRenderInterface render_interface;
 	SetRenderInterface(&render_interface);
 	SetSystemInterface(&system_interface);
-	Rml::Initialise();
+	REQUIRE(Rml::Initialise());
 
 	// Test keyword parser. Ensure that the keyword values are correct.
 	PropertySpecification specification(20, 0);
@@ -406,7 +406,7 @@ TEST_CASE("PropertyParser.InvalidShorthands")
 	TestsRenderInterface render_interface;
 	SetRenderInterface(&render_interface);
 	SetSystemInterface(&system_interface);
-	Rml::Initialise();
+	REQUIRE(Rml::Initialise());
 
 	ElementPtr element = Factory::InstanceElement(nullptr, "*", "div", {});
 

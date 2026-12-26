@@ -40,7 +40,12 @@ int main(int /*argc*/, char** /*argv*/)
 	Rml::SetRenderInterface(Backend::GetRenderInterface());
 
 	// RmlUi initialisation.
-	Rml::Initialise();
+	if (!Rml::Initialise())
+	{
+		Backend::Shutdown();
+		Shell::Shutdown();
+		return -1;
+	}
 
 	// Create the main RmlUi context.
 	context = Rml::CreateContext("main", Rml::Vector2i(window_width, window_height));

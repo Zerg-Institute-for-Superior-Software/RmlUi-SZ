@@ -104,7 +104,12 @@ int main(int /*argc*/, char** /*argv*/)
 	Rml::SetSystemInterface(Backend::GetSystemInterface());
 	Rml::SetRenderInterface(Backend::GetRenderInterface());
 
-	Rml::Initialise();
+	if (!Rml::Initialise())
+	{
+		Backend::Shutdown();
+		Shell::Shutdown();
+		return -1;
+	}
 
 	Rml::Context* context = Rml::CreateContext("main", Rml::Vector2i(window_width, window_height));
 	if (!context)

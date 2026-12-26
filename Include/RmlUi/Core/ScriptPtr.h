@@ -78,7 +78,7 @@ public:
 
 	/// Releases ownership of the underlying object and converts to observing the object.
 	/// Returns nullptr if this ScriptPtr does not currently own the object.
-	ElementPtr ReleaseElementPtr() noexcept
+	RMLUI_NODISCARD ElementPtr ReleaseElementPtr() noexcept
 	{
 		if (!IsOwner())
 			return nullptr;
@@ -91,7 +91,7 @@ public:
 
 	/// Releases ownership of the underlying object and converts to observing the object.
 	/// If the ScriptPtr does not currently own the object, unparents it from its parent node if attached.
-	ElementPtr ReleaseFromParent() noexcept
+	RMLUI_NODISCARD ElementPtr ReleaseFromParent() noexcept
 	{
 		if (IsOwner())
 			return ReleaseElementPtr();

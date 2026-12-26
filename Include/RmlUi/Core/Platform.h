@@ -56,3 +56,9 @@
 #elif defined(__GXX_RTTI) || defined(_CPPRTTI)
 	#define RMLUI_HAS_RTTI
 #endif
+
+#if (defined(__cplusplus) && __cplusplus >= 201703L) || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
+	#define RMLUI_NODISCARD [[nodiscard]]
+#else
+	#define RMLUI_NODISCARD
+#endif

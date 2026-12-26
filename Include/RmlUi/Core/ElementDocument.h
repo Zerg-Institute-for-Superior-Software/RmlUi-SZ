@@ -87,10 +87,10 @@ public:
 
 	/// Creates the named element.
 	/// @param[in] name The tag name of the element.
-	ElementPtr CreateElement(const String& name);
+	RMLUI_NODISCARD ElementPtr CreateElement(const String& name);
 	/// Create a text element with the given text content.
 	/// @param[in] text The text content of the text element.
-	ElementPtr CreateTextNode(const String& text);
+	RMLUI_NODISCARD ElementPtr CreateTextNode(const String& text);
 
 	/// Does the document have modal display set.
 	/// @return True if the document is hogging focus.
@@ -118,7 +118,7 @@ public:
 	/// @note The document header and style sheets are read again from the document's source file. Thus, documents loaded from memory or created with
 	/// Context::CreateDocument cannot be serialized. Serialization will be affected by changes to the source file since the document was loaded.
 	/// @note The resulting document can be loaded into the RmlUi Sandbox sample for viewing.
-	String SerializeDocument();
+	RMLUI_NODISCARD String SerializeDocument();
 
 	/// Updates the document, including its layout. Users must call this manually before requesting information such as
 	/// the size or position of an element if any element in the document was recently changed, unless Context::Update

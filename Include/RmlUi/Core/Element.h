@@ -60,7 +60,7 @@ public:
 	virtual ~Element();
 
 	/// Clones this element, returning a new, unparented element.
-	ElementPtr Clone() const;
+	RMLUI_NODISCARD ElementPtr Clone() const;
 
 	/** @name Classes
 	 */
@@ -419,7 +419,7 @@ public:
 	/// @param[in] selectors The selector or comma-separated selectors to match against.
 	/// @return The ancestor if found, or nullptr if no ancestor could be matched.
 	/// @performance Prefer GetElementById/TagName/ClassName whenever possible.
-	Element* Closest(const String& selectors) const;
+	RMLUI_NODISCARD Element* Closest(const String& selectors) const;
 
 	/// Gets the element immediately following this one in the tree.
 	/// @return This element's next sibling element, or nullptr if there is no sibling element.
@@ -536,7 +536,7 @@ public:
 	/// Get a child element by its ID.
 	/// @param[in] id The ID of the child element.
 	/// @return The child of this element with the given ID, or nullptr if no such child exists.
-	Element* GetElementById(const String& id);
+	RMLUI_NODISCARD Element* GetElementById(const String& id);
 	/// Get all descendant elements with the given tag.
 	/// @param[out] elements Resulting elements.
 	/// @param[in] tag Tag to search for.
@@ -549,7 +549,7 @@ public:
 	/// @param[in] selector The selector or comma-separated selectors to match against.
 	/// @return The first matching element during a depth-first traversal.
 	/// @performance Prefer GetElementById/TagName/ClassName whenever possible.
-	Element* QuerySelector(const String& selector);
+	RMLUI_NODISCARD Element* QuerySelector(const String& selector);
 	/// Returns all descendent elements matching the RCSS selector query.
 	/// @param[out] elements The list of matching elements.
 	/// @param[in] selector The selector or comma-separated selectors to match against.
