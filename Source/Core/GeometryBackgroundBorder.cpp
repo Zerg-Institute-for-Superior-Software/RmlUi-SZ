@@ -73,38 +73,49 @@ BorderMetrics GeometryBackgroundBorder::ComputeBorderMetrics(Vector2f outer_posi
 			Vector2f(outer_radii[BOTTOM_LEFT]) - Vector2f(edge_sizes[LEFT], edge_sizes[BOTTOM]),
 		};
 
+		bool any_sharp_inner_corner = false;
 		for (Vector2f& inner_radius : metrics.inner_radii)
 		{
 			if (inner_radius.x <= 0.f || inner_radius.y <= 0.f)
+			{
 				inner_radius = Vector2f(0.f);
+				any_sharp_inner_corner = true;
+			}
 		}
 
-		// Independently clamp inner radii against inner_size so thick or asymmetric borders never produce
-		// overlapping inner curves or inverted border triangles.
-		const Vector2f clamped_inner_size = Math::Max(inner_size, Vector2f(0.f));
-		float inner_scale = 1.0f;
-		if (const float sum = metrics.inner_radii[TOP_LEFT].x + metrics.inner_radii[TOP_RIGHT].x; sum > 0.f)
-			inner_scale = Math::Min(inner_scale, clamped_inner_size.x / sum); // Top
-		if (const float sum = metrics.inner_radii[TOP_RIGHT].y + metrics.inner_radii[BOTTOM_RIGHT].y; sum > 0.f)
-			inner_scale = Math::Min(inner_scale, clamped_inner_size.y / sum); // Right
-		if (const float sum = metrics.inner_radii[BOTTOM_RIGHT].x + metrics.inner_radii[BOTTOM_LEFT].x; sum > 0.f)
-			inner_scale = Math::Min(inner_scale, clamped_inner_size.x / sum); // Bottom
-		if (const float sum = metrics.inner_radii[BOTTOM_LEFT].y + metrics.inner_radii[TOP_LEFT].y; sum > 0.f)
-			inner_scale = Math::Min(inner_scale, clamped_inner_size.y / sum); // Left
-
-		if (inner_scale < 1.0f)
+		// When all four inner corners remain rounded, inner_r_a + inner_r_b = r_a + r_b - (edge_a + edge_b) <= inner_size
+		// holds automatically and inner centers coincide with outer centers. Only when at least one corner collapses to
+		// sharp can an asymmetric thick border exceed inner_size and require independent inner-radii clamping.
+		if (any_sharp_inner_corner)
 		{
-			for (Vector2f& inner_radius : metrics.inner_radii)
-				inner_radius *= inner_scale;
-		}
+			const Vector2f clamped_inner_size = Math::Max(inner_size, Vector2f(0.f));
+			float inner_scale = 1.0f;
+			if (const float sum = metrics.inner_radii[TOP_LEFT].x + metrics.inner_radii[TOP_RIGHT].x; sum > 0.f)
+				inner_scale = Math::Min(inner_scale, clamped_inner_size.x / sum); // Top
+			if (const float sum = metrics.inner_radii[TOP_RIGHT].y + metrics.inner_radii[BOTTOM_RIGHT].y; sum > 0.f)
+				inner_scale = Math::Min(inner_scale, clamped_inner_size.y / sum); // Right
+			if (const float sum = metrics.inner_radii[BOTTOM_RIGHT].x + metrics.inner_radii[BOTTOM_LEFT].x; sum > 0.f)
+				inner_scale = Math::Min(inner_scale, clamped_inner_size.x / sum); // Bottom
+			if (const float sum = metrics.inner_radii[BOTTOM_LEFT].y + metrics.inner_radii[TOP_LEFT].y; sum > 0.f)
+				inner_scale = Math::Min(inner_scale, clamped_inner_size.y / sum); // Left
 
-		// Place inner ellipse centers relative to positions_inner (concentric with outer centers whenever inner_scale == 1).
-		metrics.positions_inner_circle_center = {
-			metrics.positions_inner[TOP_LEFT] + Vector2f(1, 1) * metrics.inner_radii[TOP_LEFT],
-			metrics.positions_inner[TOP_RIGHT] + Vector2f(-1, 1) * metrics.inner_radii[TOP_RIGHT],
-			metrics.positions_inner[BOTTOM_RIGHT] + Vector2f(-1, -1) * metrics.inner_radii[BOTTOM_RIGHT],
-			metrics.positions_inner[BOTTOM_LEFT] + Vector2f(1, -1) * metrics.inner_radii[BOTTOM_LEFT],
-		};
+			if (inner_scale < 1.0f)
+			{
+				for (Vector2f& inner_radius : metrics.inner_radii)
+					inner_radius *= inner_scale;
+			}
+
+			metrics.positions_inner_circle_center = {
+				metrics.positions_inner[TOP_LEFT] + Vector2f(1, 1) * metrics.inner_radii[TOP_LEFT],
+				metrics.positions_inner[TOP_RIGHT] + Vector2f(-1, 1) * metrics.inner_radii[TOP_RIGHT],
+				metrics.positions_inner[BOTTOM_RIGHT] + Vector2f(-1, -1) * metrics.inner_radii[BOTTOM_RIGHT],
+				metrics.positions_inner[BOTTOM_LEFT] + Vector2f(1, -1) * metrics.inner_radii[BOTTOM_LEFT],
+			};
+		}
+		else
+		{
+			metrics.positions_inner_circle_center = metrics.positions_outer_circle_center;
+		}
 	}
 
 	return metrics;

@@ -333,11 +333,11 @@ void Element::SetClass(const String& class_name, bool activate)
 {
 	if (meta->style.SetClass(class_name, activate))
 	{
-		const String class_names = meta->style.GetClassNames();
+		String class_names = meta->style.GetClassNames();
 		if (class_names.empty())
 			attributes.erase("class");
 		else
-			attributes["class"] = class_names;
+			attributes["class"] = std::move(class_names);
 		DirtyDefinition(DirtyNodes::SelfAndSiblings);
 	}
 }
@@ -2280,7 +2280,10 @@ void Element::GetRML(String& content, const GetRMLConfig& config)
 	if (!class_names.empty())
 	{
 		content += " class=\"";
-		content += StringUtilities::EncodeRml(class_names);
+		if (class_names.find_first_of("<>&\"") == String::npos)
+			content += class_names;
+		else
+			content += StringUtilities::EncodeRml(class_names);
 		content += '\"';
 	}
 

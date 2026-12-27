@@ -609,14 +609,39 @@ bool ElementStyle::IsClassSet(const String& class_name) const
 void ElementStyle::SetClassNames(const String& class_names)
 {
 	classes.clear();
-	StringList parsed;
-	StringUtilities::ExpandString(parsed, class_names, ' ');
-	classes.reserve(parsed.size());
-	for (String& token : parsed)
+	StringUtilities::ExpandString(classes, class_names, ' ');
+	if (classes.size() <= 1)
 	{
-		if (!token.empty() && std::find(classes.begin(), classes.end(), token) == classes.end())
-			classes.push_back(std::move(token));
+		if (!classes.empty() && classes[0].empty())
+			classes.clear();
+		return;
 	}
+
+	size_t write_idx = 0;
+	for (size_t read_idx = 0; read_idx < classes.size(); ++read_idx)
+	{
+		String& token = classes[read_idx];
+		if (token.empty())
+			continue;
+
+		bool duplicate = false;
+		for (size_t prev = 0; prev < write_idx; ++prev)
+		{
+			if (classes[prev] == token)
+			{
+				duplicate = true;
+				break;
+			}
+		}
+
+		if (!duplicate)
+		{
+			if (write_idx != read_idx)
+				classes[write_idx] = std::move(token);
+			++write_idx;
+		}
+	}
+	classes.resize(write_idx);
 }
 
 void ElementStyle::SetDefaultDisplay(Style::Display display)
