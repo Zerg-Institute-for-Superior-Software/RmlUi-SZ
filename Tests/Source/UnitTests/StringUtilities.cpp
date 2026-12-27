@@ -170,6 +170,18 @@ TEST_CASE("FormatString")
 	}
 }
 
+TEST_CASE("StringUtilities::JoinString appends to existing output")
+{
+	String output = "prefix/";
+	StringUtilities::JoinString(output, {}, ',');
+	CHECK(output == "prefix/");
+	const StringList parts = {"first", "", "a much longer token", "last"};
+	StringUtilities::JoinString(output, parts, '|');
+	CHECK(output == "prefix/first||a much longer token|last");
+	StringUtilities::JoinString(output, parts, '\0');
+	CHECK(output == "prefix/first||a much longer token|lastfirsta much longer tokenlast");
+}
+
 TEST_CASE("StringUtilities::Replace.empty_search")
 {
 	CHECK(StringUtilities::Replace("sample", "", "insert") == "sample");

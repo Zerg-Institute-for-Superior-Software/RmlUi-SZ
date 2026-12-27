@@ -49,6 +49,7 @@ TEST_CASE("text_transform")
 		{"lowercase", "ПРИВЕТ, МИР", "привет, мир"},
 		{"uppercase", "ÿ ß € 😀", "Ÿ ß € 😀"},
 		{"uppercase", "&lt;é&gt;", "<É>"},
+		{"uppercase", "a_longer_word_than_inline_storage   ab  µ é", "A_LONGER_WORD_THAN_INLINE_STORAGE AB Μ É"},
 		{"none", "Österreich ПРИВЕТ", "Österreich ПРИВЕТ"},
 		{"lowercase", "Österreich ПРИВЕТ", "österreich привет"},
 		{"uppercase", "Österreich ПРИВЕТ", "ÖSTERREICH ПРИВЕТ"},

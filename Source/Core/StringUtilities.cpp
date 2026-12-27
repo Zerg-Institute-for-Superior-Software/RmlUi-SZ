@@ -361,6 +361,21 @@ void StringUtilities::ExpandString(StringList& string_list, const String& string
 
 void StringUtilities::JoinString(String& string, const StringList& string_list, const char delimiter)
 {
+	if (string_list.size() > 1)
+	{
+		const size_t separators = delimiter == '\0' ? 0 : string_list.size() - 1;
+		if (separators > string.max_size() - string.size())
+			return;
+		size_t length = string.size() + separators;
+		for (const String& part : string_list)
+		{
+			if (part.size() > string.max_size() - length)
+				return;
+			length += part.size();
+		}
+		string.reserve(length);
+	}
+
 	for (size_t i = 0; i < string_list.size(); i++)
 	{
 		string += string_list[i];

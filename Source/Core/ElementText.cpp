@@ -377,9 +377,13 @@ bool ElementText::GenerateLine(String& line, int& line_length, float& line_width
 	// endline is found (and we're processing them), then the line is ended. kthxbai!
 	const char* token_begin = text.c_str() + line_begin;
 	const char* string_end = text.c_str() + text.size();
+	// Reuse storage across words and line-break probes instead of allocating for every token.
+	String token;
+	if (word_break != WordBreak::Normal)
+		token.reserve(std::min<size_t>(size_t(string_end - token_begin), 256));
 	while (token_begin != string_end)
 	{
-		String token;
+		token.clear();
 		const char* next_token_begin = token_begin;
 		Character previous_codepoint = Character::Null;
 		if (!line.empty())
@@ -813,8 +817,6 @@ static bool BuildToken(String& token, const char*& token_begin, const char* stri
 	bool break_at_endline, Style::TextTransform text_transformation, bool decode_escape_characters)
 {
 	RMLUI_ASSERT(token_begin != string_end);
-
-	token.reserve(string_end - token_begin + token.size());
 
 	// Check what the first character of the token is; all we need to know is if it is white-space or not.
 	bool parsing_white_space = StringUtilities::IsWhitespace(*token_begin);
