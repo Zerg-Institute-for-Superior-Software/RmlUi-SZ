@@ -20,6 +20,7 @@
 #include "ElementDefinition.h"
 #include "PropertiesIterator.h"
 #include "PropertyShorthandDefinition.h"
+#include "StringUtilitiesInternal.h"
 #include <algorithm>
 #include <optional>
 
@@ -609,39 +610,15 @@ bool ElementStyle::IsClassSet(const String& class_name) const
 void ElementStyle::SetClassNames(const String& class_names)
 {
 	classes.clear();
-	StringUtilities::ExpandString(classes, class_names, ' ');
-	if (classes.size() <= 1)
+	classes.reserve(std::count(class_names.begin(), class_names.end(), ' ') + 1);
+	size_t start, end = 0;
+	while (StringUtilities::NextAttributeToken(class_names, start, end))
 	{
-		if (!classes.empty() && classes[0].empty())
-			classes.clear();
-		return;
+		const size_t length = end - start;
+		const auto matches = [&](const String& name) { return name.size() == length && class_names.compare(start, length, name) == 0; };
+		if (std::none_of(classes.begin(), classes.end(), matches))
+			classes.emplace_back(class_names, start, length);
 	}
-
-	size_t write_idx = 0;
-	for (size_t read_idx = 0; read_idx < classes.size(); ++read_idx)
-	{
-		String& token = classes[read_idx];
-		if (token.empty())
-			continue;
-
-		bool duplicate = false;
-		for (size_t prev = 0; prev < write_idx; ++prev)
-		{
-			if (classes[prev] == token)
-			{
-				duplicate = true;
-				break;
-			}
-		}
-
-		if (!duplicate)
-		{
-			if (write_idx != read_idx)
-				classes[write_idx] = std::move(token);
-			++write_idx;
-		}
-	}
-	classes.resize(write_idx);
 }
 
 void ElementStyle::SetDefaultDisplay(Style::Display display)

@@ -31,6 +31,7 @@
 #include "PluginRegistry.h"
 #include "Pool.h"
 #include "PropertiesIterator.h"
+#include "StringUtilitiesInternal.h"
 #include "StyleSheetNode.h"
 #include "StyleSheetParser.h"
 #include "TransformState.h"
@@ -1176,10 +1177,11 @@ Element* Element::GetNextSibling() const
 	if (parent == nullptr)
 		return nullptr;
 
-	for (size_t i = 0; i < parent->children.size() - (parent->num_non_dom_children + 1); i++)
+	const int num_children = parent->GetNumChildren();
+	for (int i = 1; i < num_children; i++)
 	{
-		if (parent->children[i].get() == this)
-			return parent->children[i + 1].get();
+		if (parent->children[i - 1].get() == this)
+			return parent->children[i].get();
 	}
 
 	return nullptr;
@@ -1190,7 +1192,8 @@ Element* Element::GetPreviousSibling() const
 	if (parent == nullptr)
 		return nullptr;
 
-	for (size_t i = 1; i < parent->children.size() - parent->num_non_dom_children; i++)
+	const int num_children = parent->GetNumChildren();
+	for (int i = 1; i < num_children; i++)
 	{
 		if (parent->children[i].get() == this)
 			return parent->children[i - 1].get();
@@ -2239,15 +2242,16 @@ void Element::GetRML(String& content, const GetRMLConfig& config)
 			continue;
 
 		const Variant& variant = pair.second;
-		String value;
-		if (variant.GetInto(value))
-		{
-			content += ' ';
-			content += name;
-			content += "=\"";
-			content += StringUtilities::EncodeRml(value);
-			content += '\"';
-		}
+		String converted;
+		const bool is_string = variant.GetType() == Variant::STRING;
+		if (!is_string && !variant.GetInto(converted))
+			continue;
+
+		content += ' ';
+		content += name;
+		content += "=\"";
+		StringUtilities::AppendEncodedRml(content, is_string ? variant.GetReference<String>() : converted);
+		content += '\"';
 	}
 
 	const PropertyDictionary& local_properties = meta->style.GetLocalStyleProperties();
@@ -2261,51 +2265,65 @@ void Element::GetRML(String& content, const GetRMLConfig& config)
 			continue;
 		content += StyleSheetSpecification::GetPropertyName(id);
 		content += ": ";
-		content += StringUtilities::EncodeRml(property.ToString());
+		StringUtilities::AppendEncodedRml(content, property.ToString());
 		content += "; ";
 	}
 	for (const auto& [name, property] : local_properties.GetCustomProperties())
 	{
 		content += name;
 		content += ": ";
-		content += StringUtilities::EncodeRml(property.ToString());
+		StringUtilities::AppendEncodedRml(content, property.ToString());
 		content += "; ";
 	}
 	for (const auto& [shorthand_id, property] : local_properties.GetVarShorthands())
 	{
 		content += StyleSheetSpecification::GetShorthandName(shorthand_id);
 		content += ": ";
-		content += StringUtilities::EncodeRml(property.ToString());
+		StringUtilities::AppendEncodedRml(content, property.ToString());
 		content += "; ";
 	}
 
 	if (!local_properties.Empty())
 		content.back() = '\"';
 
-	const String class_names = GetStyle()->GetClassNames();
-	if (!class_names.empty())
+	const StringList& classes = meta->style.GetClassNameList();
+	if (!classes.empty())
 	{
 		content += " class=\"";
-		if (class_names.find_first_of("<>&\"") == String::npos)
-			content += class_names;
-		else
-			content += StringUtilities::EncodeRml(class_names);
+		for (size_t i = 0; i < classes.size(); ++i)
+		{
+			if (i > 0)
+				content += ' ';
+			StringUtilities::AppendEncodedRml(content, classes[i]);
+		}
 		content += '\"';
 	}
 
-	String inner_rml;
-	GetInnerRML(inner_rml, config);
-	if (!inner_rml.empty())
+	content += '>';
+	const size_t inner_start = content.size();
+#ifdef RMLUI_HAS_RTTI
+	// Plain elements only append, so their descendants can write straight into the final buffer.
+	if (typeid(*this) == typeid(Element))
+		Element::GetInnerRML(content, config);
+	else
+#endif
 	{
-		content += ">";
+		// Overrides such as <textarea> can replace their output. Keep that output isolated.
+		String inner_rml;
+		GetInnerRML(inner_rml, config);
 		content += inner_rml;
+	}
+
+	if (content.size() != inner_start)
+	{
 		content += "</";
 		content += tag;
-		content += ">";
+		content += '>';
 	}
 	else
 	{
-		content += " />";
+		content.back() = ' ';
+		content += "/>";
 	}
 
 	auto LineBreakAffectsLayout = [this]() {

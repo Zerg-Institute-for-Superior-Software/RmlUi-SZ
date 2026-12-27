@@ -8,6 +8,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ElementScroll.h>
+#include <RmlUi/Core/ElementUtilities.h>
 #include <RmlUi/Core/Factory.h>
 #include <doctest.h>
 
@@ -261,6 +262,48 @@ TEST_CASE("Element")
 		}
 	}
 
+	SUBCASE("Breadth-first lookups retain order and honor subtree boundaries")
+	{
+		div->SetInnerRML(R"(<section><span class="hit" /></section><span class="hit" /><article><span class="hit" /></article>)");
+		Element* deep = div->GetFirstChild()->GetFirstChild();
+		Element* shallow = div->GetChild(1);
+		Element* last = div->GetLastChild()->GetFirstChild();
+		shallow->SetId("same");
+		deep->SetId("same");
+		div->SetId("root");
+		div->SetClass("hit", true);
+		CHECK(ElementUtilities::GetElementById(div, "same") == shallow);
+		CHECK(ElementUtilities::GetElementById(div, "root") == div);
+		CHECK(ElementUtilities::GetElementById(div, "missing") == nullptr);
+
+		ElementList matches = {div};
+		div->GetElementsByClassName(matches, "hit");
+		CHECK(matches == ElementList{div, shallow, deep, last});
+		matches.clear();
+		ElementUtilities::GetElementsByTagName(matches, div, "span", "section");
+		CHECK(matches == ElementList{shallow, last});
+	}
+
+	SUBCASE("Sibling traversal excludes non-DOM children")
+	{
+		auto host = document->CreateElement("div");
+		Element* internal = host->AppendChild(document->CreateElement("span"), false);
+		Element* other = host->AppendChild(document->CreateElement("span"), false);
+		CHECK(host->GetNumChildren() == 0);
+		CHECK(internal->GetNextSibling() == nullptr);
+		CHECK(other->GetPreviousSibling() == nullptr);
+
+		Element* first = host->AppendChild(document->CreateElement("div"));
+		CHECK(first->GetNextSibling() == nullptr);
+		Element* second = host->AppendChild(document->CreateElement("div"));
+		CHECK(first->GetPreviousSibling() == nullptr);
+		CHECK(first->GetNextSibling() == second);
+		CHECK(second->GetPreviousSibling() == first);
+		CHECK(second->GetNextSibling() == nullptr);
+		CHECK(internal->GetPreviousSibling() == nullptr);
+		CHECK(internal->GetNextSibling() == nullptr);
+	}
+
 	SUBCASE("CloneDrag")
 	{
 		// Simulate input for mouse click and drag
@@ -342,6 +385,40 @@ TEST_CASE("Element")
 		span->SetProperty("font-weight", "bold");
 		inner_rml = document->GetInnerRML();
 		CHECK(inner_rml == R"(<div style="cursor: x&lt;y;">This is a <span style="font-weight: bold;">sample</span>.</div>)");
+	}
+
+	SUBCASE("GetInnerRML preserves siblings around custom serializers")
+	{
+		div->SetInnerRML("<section><span />before<textarea />after</section><br />");
+		Element* textarea = div->QuerySelector("textarea");
+		REQUIRE(textarea);
+		textarea->SetAttribute("value", "a<&>\"b");
+		Element* section = div->GetFirstChild();
+		section->SetClassNames("first long-second-class <third>");
+		section->SetAttribute("title", "long title with <&>\" and more");
+		String result = "prefix:";
+		div->GetInnerRML(result, {});
+		CHECK(result.find(R"(prefix:<section title="long title with &lt;&amp;&gt;&quot; and more" class="first long-second-class &lt;third&gt;">)") ==
+			0);
+		CHECK(result.find("<span />before<textarea ") != String::npos);
+		CHECK(result.find(">a&lt;&amp;&gt;&quot;b</textarea>after</section><br />") != String::npos);
+	}
+
+	SUBCASE("Class and attribute selectors match complete whitespace-separated tokens")
+	{
+		const String tokens = " \talpha\nbeta\r\ngamma\fdelta   alpha ";
+		div->SetClassNames(tokens);
+		div->SetAttribute("data-list", tokens);
+		CHECK(div->GetClassNames() == "alpha beta gamma delta");
+		CHECK(div->Matches(".alpha.beta.gamma.delta"));
+		CHECK(div->Matches("[class~=beta][class~=gamma]"));
+		CHECK(div->Matches("[data-list~=alpha][data-list~=delta]"));
+		CHECK_FALSE(div->Matches("[data-list~=eta]"));
+		CHECK_FALSE(div->Matches("[data-list~='']"));
+		div->SetAttribute("data-list", "alpha beta");
+		CHECK_FALSE(div->Matches("[data-list~='alpha beta']"));
+		div->SetClassNames("\t\n \f");
+		CHECK(div->GetClassNames().empty());
 	}
 
 	SUBCASE("SetClass_attribute_sync_and_encoding")

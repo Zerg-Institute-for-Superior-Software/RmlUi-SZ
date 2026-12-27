@@ -23,88 +23,76 @@
 
 namespace Rml {
 
-static void PushLogicalChildren(Queue<Element*>& search_queue, Element* element)
+// Keep just the current and next levels. A contiguous list avoids allocating queue blocks for every few children.
+template <typename Visitor>
+static Element* VisitDescendants(Element* root, Visitor visit, const String* stop_tag = nullptr)
 {
-	if (element->GetNumChildren(true) != element->GetNumChildren(false))
+	ElementList current, next;
+	current.push_back(root);
+	while (!current.empty())
 	{
-		if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
+		for (Element* parent : current)
 		{
-			if (Element* select_box = select->GetSelectBoxElement())
+			auto VisitChildren = [&](Element* container, int count) -> Element* {
+				for (int i = 0; i < count; ++i)
+				{
+					Element* child = container->GetChild(i);
+					if (visit(child))
+						return child;
+					if (child->GetNumChildren(true) && (!stop_tag || child->GetTagName() != *stop_tag))
+						next.push_back(child);
+				}
+				return nullptr;
+			};
+
+			const int count = parent->GetNumChildren();
+			if (count != parent->GetNumChildren(true))
 			{
-				for (int i = 0; i < select_box->GetNumChildren(); i++)
-					search_queue.push(select_box->GetChild(i));
+				// Options are logical children of <select>, even after moving into its internal box.
+				if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(parent))
+				{
+					if (Element* box = select->GetSelectBoxElement())
+					{
+						if (Element* match = VisitChildren(box, box->GetNumChildren()))
+							return match;
+					}
+				}
 			}
+			if (Element* match = VisitChildren(parent, count))
+				return match;
 		}
+		current.clear();
+		current.swap(next);
 	}
-	for (int i = 0; i < element->GetNumChildren(); i++)
-		search_queue.push(element->GetChild(i));
+	return nullptr;
 }
 
 Element* ElementUtilities::GetElementById(Element* root_element, const String& id)
 {
-	// Breadth first search on elements for the corresponding id
-	typedef Queue<Element*> SearchQueue;
-	SearchQueue search_queue;
-	search_queue.push(root_element);
-
-	while (!search_queue.empty())
-	{
-		Element* element = search_queue.front();
-		search_queue.pop();
-
-		if (element->GetId() == id)
-		{
-			return element;
-		}
-
-		// Add all children to search
-		PushLogicalChildren(search_queue, element);
-	}
-
-	return nullptr;
+	if (root_element->GetId() == id)
+		return root_element;
+	return VisitDescendants(root_element, [&](Element* element) { return element->GetId() == id; });
 }
 
 void ElementUtilities::GetElementsByTagName(ElementList& elements, Element* root_element, const String& tag, const String& stop_tag)
 {
-	// Breadth first search on elements for the corresponding id
-	typedef Queue<Element*> SearchQueue;
-	SearchQueue search_queue;
-	PushLogicalChildren(search_queue, root_element);
-
-	while (!search_queue.empty())
-	{
-		Element* element = search_queue.front();
-		search_queue.pop();
-
-		if (element->GetTagName() == tag)
-			elements.push_back(element);
-
-		if (stop_tag.empty() || element->GetTagName() != stop_tag)
-		{
-			// Add all children to search.
-			PushLogicalChildren(search_queue, element);
-		}
-	}
+	VisitDescendants(
+		root_element,
+		[&](Element* element) {
+			if (element->GetTagName() == tag)
+				elements.push_back(element);
+			return false;
+		},
+		stop_tag.empty() ? nullptr : &stop_tag);
 }
 
 void ElementUtilities::GetElementsByClassName(ElementList& elements, Element* root_element, const String& class_name)
 {
-	// Breadth first search on elements for the corresponding id
-	typedef Queue<Element*> SearchQueue;
-	SearchQueue search_queue;
-	PushLogicalChildren(search_queue, root_element);
-
-	while (!search_queue.empty())
-	{
-		Element* element = search_queue.front();
-		search_queue.pop();
-
+	VisitDescendants(root_element, [&](Element* element) {
 		if (element->IsClassSet(class_name))
 			elements.push_back(element);
-
-		// Add all children to search.
-		PushLogicalChildren(search_queue, element);
-	}
+		return false;
+	});
 }
 
 float ElementUtilities::GetDensityIndependentPixelRatio(Element* element)

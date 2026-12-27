@@ -3,6 +3,7 @@
 #include "../../Include/RmlUi/Core/Elements/ElementFormControlSelect.h"
 #include "../../Include/RmlUi/Core/Profiling.h"
 #include "../../Include/RmlUi/Core/StyleSheet.h"
+#include "StringUtilitiesInternal.h"
 #include "StyleSheetFactory.h"
 #include "StyleSheetSelector.h"
 #include <algorithm>
@@ -227,13 +228,10 @@ bool StyleSheetNode::MatchAttributes(const Element* element) const
 		case AttributeSelectorType::InList:
 		{
 			bool found = false;
-			for (size_t index = element_value.find(css_value); index != String::npos; index = element_value.find(css_value, index + 1))
+			size_t start, end = 0;
+			while (StringUtilities::NextAttributeToken(element_value, start, end))
 			{
-				const size_t index_right = index + css_value.size();
-				const bool whitespace_left = (index == 0 || element_value[index - 1] == ' ');
-				const bool whitespace_right = (index_right == element_value.size() || element_value[index_right] == ' ');
-
-				if (whitespace_left && whitespace_right)
+				if (end - start == css_value.size() && element_value.compare(start, end - start, css_value) == 0)
 				{
 					found = true;
 					break;
