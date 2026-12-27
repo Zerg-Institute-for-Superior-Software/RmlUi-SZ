@@ -43,29 +43,15 @@ PropertyParserNumber::~PropertyParserNumber() {}
 
 bool PropertyParserNumber::ParseValue(Property& property, const String& value, const ParameterMap& /*parameters*/) const
 {
-	// Find the beginning of the unit string in 'value'.
-	size_t unit_pos = 0;
-	for (size_t i = value.size(); i--;)
-	{
-		const char c = value[i];
-		if ((c >= '0' && c <= '9') || StringUtilities::IsWhitespace(c))
-		{
-			unit_pos = i + 1;
-			break;
-		}
-	}
-
-	String str_number = value.substr(0, unit_pos);
-	String str_unit = StringUtilities::ToLower(value.substr(unit_pos));
-
 	char* str_end = nullptr;
-	float float_value = strtof(str_number.c_str(), &str_end);
-	if (str_number.c_str() == str_end || !std::isfinite(float_value))
-	{
-		// Number conversion failed or non-finite value
+	const float float_value = strtof(value.c_str(), &str_end);
+	if (str_end == value.c_str() || !std::isfinite(float_value) || str_end[-1] == '.')
 		return false;
-	}
 
+	// The entire suffix must be a unit. Looking back from the last digit would accept e.g. "1.2.3px" as "1.2px".
+	while (StringUtilities::IsWhitespace(*str_end))
+		++str_end;
+	const String str_unit = StringUtilities::ToLower(value.substr(size_t(str_end - value.c_str())));
 	const auto it = parser_data->unit_string_map.find(str_unit);
 	if (it == parser_data->unit_string_map.end())
 	{

@@ -28,6 +28,64 @@ TEST_CASE("Properties")
 	Context* context = Rml::CreateContext("main", window_size);
 	ElementDocument* document = context->CreateDocument();
 
+	SUBCASE("numeric tokens")
+	{
+		PropertyDictionary properties;
+		REQUIRE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "width", "+.25e2PX"));
+		CHECK(properties.GetProperty(PropertyId::Width)->ToString() == "25px");
+		for (const char* value : {"1.2.3px", "1e+2e3px", "2px 4px", "2x3%", "10-2px", "5.px"})
+		{
+			INFO(value);
+			CHECK_FALSE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "width", value));
+			CHECK(properties.GetProperty(PropertyId::Width)->ToString() == "25px");
+		}
+		CHECK_FALSE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "opacity", "0.2 0.3"));
+		CHECK_FALSE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "transform", "translateX(2px 3px)"));
+		CHECK(StyleSheetSpecification::ParsePropertyDeclaration(properties, "transform", "scale( -1.5 , .5 )"));
+	}
+
+	SUBCASE("animation and transition lists")
+	{
+		PropertyDictionary properties;
+		REQUIRE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "animation", "Fade 1s linear, 2s  INFINITE  InfoSlide"));
+		const AnimationList animations = properties.GetProperty(PropertyId::Animation)->Get<AnimationList>();
+		REQUIRE(animations.size() == 2);
+		CHECK(animations[0].name == "Fade");
+		CHECK(animations[0].tween == Tween{});
+		CHECK(animations[1].name == "InfoSlide");
+		CHECK(animations[1].num_iterations == -1);
+		for (const char* value : {"none, 1s fade", "1s fade, none", "none 1s", "1s fade none", "1s fade zoom", "1s fade,"})
+		{
+			INFO(value);
+			CHECK_FALSE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "animation", value));
+			CHECK(properties.GetProperty(PropertyId::Animation)->Get<AnimationList>() == animations);
+		}
+		REQUIRE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "animation", "none"));
+		CHECK(properties.GetProperty(PropertyId::Animation)->Get<AnimationList>().empty());
+		REQUIRE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "animation", "1s cubic-in Linear"));
+		const AnimationList named_linear = properties.GetProperty(PropertyId::Animation)->Get<AnimationList>();
+		REQUIRE(named_linear.size() == 1);
+		CHECK(named_linear[0].name == "Linear");
+		CHECK(named_linear[0].tween == Tween(Tween::Cubic, Tween::In));
+
+		REQUIRE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "transition", "opacity 1s LINEAR, width 2s"));
+		const TransitionList transitions = properties.GetProperty(PropertyId::Transition)->Get<TransitionList>();
+		REQUIRE(transitions.transitions.size() == 2);
+		CHECK(transitions.transitions[0].id == PropertyId::Opacity);
+		CHECK(transitions.transitions[0].tween == Tween{});
+		CHECK(transitions.transitions[1].id == PropertyId::Width);
+		for (const char* value : {"none, opacity 1s", "opacity 1s, none", "none 1s", "opacity 1s none", "all 1s, 2s", "all all 1s", "width 1s,"})
+		{
+			INFO(value);
+			CHECK_FALSE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "transition", value));
+			CHECK(properties.GetProperty(PropertyId::Transition)->Get<TransitionList>() == transitions);
+		}
+		REQUIRE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "transition", "all 1s"));
+		CHECK(properties.GetProperty(PropertyId::Transition)->Get<TransitionList>().all);
+		REQUIRE(StyleSheetSpecification::ParsePropertyDeclaration(properties, "transition", "none"));
+		CHECK(properties.GetProperty(PropertyId::Transition)->Get<TransitionList>().none);
+	}
+
 	SUBCASE("inset")
 	{
 		struct InsetTestCase {
@@ -247,6 +305,22 @@ TEST_CASE("Property.ToString")
 
 	CHECK(ParsedValue("transform", "translateX(10px)") == "translateX(10px)");
 	CHECK(ParsedValue("transform", "translate(20in, 50em)") == "translate(20in, 50em)");
+
+	auto CheckRoundTrip = [](const String& name, const String& value) {
+		INFO(name, ": ", value);
+		PropertyDictionary original;
+		REQUIRE(StyleSheetSpecification::ParsePropertyDeclaration(original, name, value));
+		const Property& property = original.GetProperties().begin()->second;
+		const String serialized = property.ToString();
+		INFO(serialized);
+		PropertyDictionary reparsed;
+		REQUIRE(StyleSheetSpecification::ParsePropertyDeclaration(reparsed, name, serialized));
+		CHECK(reparsed.GetProperties().begin()->second == property);
+	};
+	CheckRoundTrip("animation", "none");
+	CheckRoundTrip("animation", "Fade 1s -0.5s linear, Slide 2s 0.25s infinite alternate");
+	CheckRoundTrip("transition", "all 1s cubic-out -0.25s");
+	CheckRoundTrip("transition", "opacity 1s linear, width 2s");
 
 	CHECK(ParsedValue("box-shadow", "2px 2px 0px, rgba(0, 0, 255, 255) 4px 4px 2em") == "#000000 2px 2px 0px, #0000ff 4px 4px 2em");
 	CHECK(ParsedValue("box-shadow", "2px 2px 0px, #00ff 4px 4px 2em") == "#000000 2px 2px 0px, #0000ff 4px 4px 2em");

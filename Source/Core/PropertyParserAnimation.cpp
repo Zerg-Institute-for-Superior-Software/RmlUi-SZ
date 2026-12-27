@@ -79,6 +79,7 @@ struct PropertyParserAnimationData {
 		{"exponential-out", {Tween{Tween::Exponential, Tween::Out}}},
 		{"exponential-in-out", {Tween{Tween::Exponential, Tween::InOut}}},
 
+		{"linear", {Tween{Tween::Linear}}},
 		{"linear-in", {Tween{Tween::Linear, Tween::In}}},
 		{"linear-out", {Tween{Tween::Linear, Tween::Out}}},
 		{"linear-in-out", {Tween{Tween::Linear, Tween::InOut}}},
@@ -117,8 +118,14 @@ PropertyParserAnimation::PropertyParserAnimation(Type type) : type(type) {}
 
 bool PropertyParserAnimation::ParseValue(Property& property, const String& value, const ParameterMap& /*parameters*/) const
 {
+	// ExpandString omits a final empty item.
+	if (value.empty() || value.back() == ',')
+		return false;
+
 	StringList list_of_values;
 	StringUtilities::ExpandString(list_of_values, value, ',');
+	if (list_of_values.empty())
+		return false;
 
 	bool result = false;
 	if (type == ANIMATION_PARSER)
@@ -142,17 +149,15 @@ bool PropertyParserAnimation::ParseAnimation(Property& property, const StringLis
 		Animation animation;
 
 		StringList arguments;
-		StringUtilities::ExpandString(arguments, single_animation_value, ' ');
+		StringUtilities::ExpandString(arguments, single_animation_value, ' ', true);
 
 		bool duration_found = false;
 		bool delay_found = false;
 		bool num_iterations_found = false;
+		const String* linear_name = nullptr;
 
-		for (auto& argument : arguments)
+		for (const String& argument : arguments)
 		{
-			if (argument.empty())
-				continue;
-
 			// See if we have a <keyword> or <tween> specifier as defined in keywords
 			auto it = parser_data->keywords.find(StringUtilities::ToLower(argument));
 			if (it != parser_data->keywords.end() && it->second.ValidAnimation())
@@ -161,13 +166,18 @@ bool PropertyParserAnimation::ParseAnimation(Property& property, const StringLis
 				{
 				case KeywordType::None:
 				{
-					if (animation_list.size() > 0) // The none keyword can not be part of multiple definitions
+					if (animation_values.size() != 1 || arguments.size() != 1)
 						return false;
 					property = Property{AnimationList{}, Unit::ANIMATION};
 					return true;
 				}
-				break;
-				case KeywordType::Tween: animation.tween = it->second.tween; break;
+				case KeywordType::Tween:
+					// Linear is the default tween, but older stylesheets can also use it as a keyframe name.
+					if (it->first == "linear")
+						linear_name = &argument;
+					else
+						animation.tween = it->second.tween;
+					break;
 				case KeywordType::Alternate: animation.alternate = true; break;
 				case KeywordType::Infinite:
 					if (num_iterations_found)
@@ -218,13 +228,18 @@ bool PropertyParserAnimation::ParseAnimation(Property& property, const StringLis
 				}
 				else
 				{
-					// Must be an animation name
+					// A second name would silently replace the requested keyframes.
+					if (!animation.name.empty())
+						return false;
 					animation.name = argument;
 				}
 			}
 		}
 
-		// Validate the parsed transition
+		if (animation.name.empty() && linear_name)
+			animation.name = *linear_name;
+
+		// Validate the parsed animation
 		if (animation.name.empty() || animation.duration <= 0.0f || (animation.num_iterations < -1 || animation.num_iterations == 0))
 		{
 			return false;
@@ -249,30 +264,27 @@ bool PropertyParserAnimation::ParseTransition(Property& property, const StringLi
 		PropertyIdSet target_property_ids;
 
 		StringList arguments;
-		StringUtilities::ExpandString(arguments, single_transition_value, ' ');
+		StringUtilities::ExpandString(arguments, single_transition_value, ' ', true);
 
 		bool duration_found = false;
 		bool delay_found = false;
 
-		for (auto& argument : arguments)
+		for (const String& argument : arguments)
 		{
-			if (argument.empty())
-				continue;
-
 			// See if we have a <keyword> or <tween> specifier as defined in keywords
-			auto it = parser_data->keywords.find(argument);
+			auto it = parser_data->keywords.find(StringUtilities::ToLower(argument));
 			if (it != parser_data->keywords.end() && it->second.ValidTransition())
 			{
 				if (it->second.type == KeywordType::None)
 				{
-					if (transition_list.transitions.size() > 0) // The none keyword can not be part of multiple definitions
+					if (transition_values.size() != 1 || arguments.size() != 1)
 						return false;
 					property = Property{TransitionList{true, false, {}}, Unit::TRANSITION};
 					return true;
 				}
 				else if (it->second.type == KeywordType::All)
 				{
-					if (transition_list.transitions.size() > 0) // The all keyword can not be part of multiple definitions
+					if (transition_values.size() != 1 || transition_list.all)
 						return false;
 					transition_list.all = true;
 				}

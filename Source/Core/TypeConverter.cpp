@@ -89,7 +89,7 @@ bool TypeConverter<TransitionList, String>::Convert(const TransitionList& src, S
 	for (size_t i = 0; i < src.transitions.size(); i++)
 	{
 		const Transition& t = src.transitions[i];
-		dest += StyleSheetSpecification::GetPropertyName(t.id) + ' ';
+		dest += src.all ? "all " : StyleSheetSpecification::GetPropertyName(t.id) + ' ';
 		dest += t.tween.to_string() + ' ';
 		if (TypeConverter<float, String>::Convert(t.duration, tmp))
 			dest += tmp + "s ";
@@ -111,6 +111,12 @@ bool TypeConverter<AnimationList, AnimationList>::Convert(const AnimationList& s
 
 bool TypeConverter<AnimationList, String>::Convert(const AnimationList& src, String& dest)
 {
+	if (src.empty())
+	{
+		dest = "none";
+		return true;
+	}
+
 	String tmp;
 	for (size_t i = 0; i < src.size(); i++)
 	{
@@ -118,7 +124,7 @@ bool TypeConverter<AnimationList, String>::Convert(const AnimationList& src, Str
 		if (TypeConverter<float, String>::Convert(a.duration, tmp))
 			dest += tmp + "s ";
 		dest += a.tween.to_string() + " ";
-		if (a.delay > 0.0f && TypeConverter<float, String>::Convert(a.delay, tmp))
+		if (a.delay != 0.0f && TypeConverter<float, String>::Convert(a.delay, tmp))
 			dest += tmp + "s ";
 		if (a.alternate)
 			dest += "alternate ";
