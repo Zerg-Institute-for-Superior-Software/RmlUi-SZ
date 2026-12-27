@@ -3,11 +3,16 @@
 #include "../../Include/RmlUi/Core/Element.h"
 #include "DataController.h"
 #include "DataView.h"
+#include <charconv>
 
 namespace Rml {
 
 static DataAddress ParseAddress(const String& address_str)
 {
+	const size_t last = address_str.find_last_not_of(" \t\r\n");
+	if (last == String::npos || address_str[last] == '.' || address_str.find('\0') != String::npos)
+		return {};
+
 	StringList list;
 	StringUtilities::ExpandString(list, address_str, '.');
 
@@ -16,33 +21,37 @@ static DataAddress ParseAddress(const String& address_str)
 
 	for (const auto& item : list)
 	{
-		if (item.empty())
-			return DataAddress();
+		const size_t bracket = item.find_first_of("[]");
+		if (item.empty() || bracket == 0)
+			return {};
 
-		size_t i_open = item.find('[', 0);
-		if (i_open == 0)
-			return DataAddress();
+		address.emplace_back(item.substr(0, bracket));
+		if (bracket == String::npos)
+			continue;
 
-		address.emplace_back(item.substr(0, i_open));
-
-		while (i_open != String::npos)
+		// Consume every subscript in full. A malformed address must never silently select a different item.
+		const char* cursor = item.data() + bracket;
+		const char* end = item.data() + item.size();
+		while (cursor != end)
 		{
-			size_t i_close = item.find(']', i_open + 1);
-			if (i_close == String::npos)
-				return DataAddress();
+			if (*cursor++ != '[')
+				return {};
+			while (cursor != end && StringUtilities::IsWhitespace(*cursor))
+				++cursor;
 
-			int index = FromString<int>(item.substr(i_open + 1, i_close - i_open), -1);
-			if (index < 0)
-				return DataAddress();
+			int index;
+			const auto result = std::from_chars(cursor, end, index);
+			if (result.ec != std::errc() || index < 0)
+				return {};
+			cursor = result.ptr;
+			while (cursor != end && StringUtilities::IsWhitespace(*cursor))
+				++cursor;
+			if (cursor == end || *cursor++ != ']')
+				return {};
 
 			address.emplace_back(index);
-
-			i_open = item.find('[', i_close + 1);
 		}
-		// TODO: Abort on invalid characters among [ ] and after the last found bracket?
 	}
-
-	RMLUI_ASSERT(!address.empty() && !address[0].name.empty());
 
 	return address;
 }

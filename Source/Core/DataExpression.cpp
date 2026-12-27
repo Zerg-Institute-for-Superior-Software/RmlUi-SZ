@@ -5,7 +5,8 @@
 #include "../../Include/RmlUi/Core/Profiling.h"
 #include "../../Include/RmlUi/Core/Variant.h"
 #include "DataModel.h"
-#include <stack>
+#include <charconv>
+#include <limits>
 
 #ifdef _MSC_VER
 	#pragma warning(default : 4061)
@@ -74,11 +75,6 @@ enum class Register {
 struct InstructionData {
 	Instruction instruction;
 	Variant data;
-};
-
-struct ProgramState {
-	size_t program_length;
-	int stack_size;
 };
 
 namespace Parse {
@@ -232,13 +228,27 @@ public:
 	size_t InstructionIndex() const { return program.size(); }
 	void PatchInstruction(size_t index, InstructionData data) { program[index] = data; }
 
-	ProgramState GetProgramState() { return ProgramState{program.size(), program_stack_size}; }
+	enum class Subscript { Literal, Expression, Invalid };
 
-	void SetProgramState(const ProgramState& state)
+	// Only consume a number when it is the entire subscript. An expression such as [2 - i] needs the leading literal too.
+	Subscript TryLiteralIndex(String& address)
 	{
-		RMLUI_ASSERT(state.program_length <= program.size());
-		program.resize(state.program_length);
-		program_stack_size = state.stack_size;
+		const char* start = expression.data() + index;
+		const char* end = expression.data() + expression.size();
+		int value;
+		const auto result = std::from_chars(start, end, value);
+		const char* close = result.ptr;
+		while (close != end && StringUtilities::IsWhitespace(*close))
+			++close;
+		if (result.ptr == start || close == end || *close != ']')
+			return Subscript::Expression;
+
+		index = size_t(close - expression.data());
+		Next();
+		if (result.ec != std::errc() || value < 0)
+			return Subscript::Invalid;
+		address.append(start, size_t(result.ptr - start));
+		return Subscript::Literal;
 	}
 
 	bool AddVariableAddress(const String& name)
@@ -294,7 +304,7 @@ namespace Parse {
 
 	static void NumberLiteral(DataParser& parser);
 	static void StringLiteral(DataParser& parser);
-	static String VariableExpression(DataParser& parser, const String& address_prefix);
+	static void VariableExpression(DataParser& parser, const String& name);
 	static void VariableOrFunction(DataParser& parser);
 
 	static void Add(DataParser& parser);
@@ -351,7 +361,7 @@ namespace Parse {
 		return name;
 	}
 
-	static String FindNumberLiteral(DataParser& parser, bool silent)
+	static String FindNumberLiteral(DataParser& parser)
 	{
 		String str;
 
@@ -375,8 +385,7 @@ namespace Parse {
 
 		if (!first_match)
 		{
-			if (!silent)
-				parser.Error(CreateString("Invalid number literal. Expected '0-9' or '.' but found '%c'.", c));
+			parser.Error(CreateString("Invalid number literal. Expected '0-9' or '.' but found '%c'.", c));
 
 			return String();
 		}
@@ -559,7 +568,7 @@ namespace Parse {
 
 	static void NumberLiteral(DataParser& parser)
 	{
-		String str = FindNumberLiteral(parser, false);
+		String str = FindNumberLiteral(parser);
 
 		if (str.empty())
 			return;
@@ -595,65 +604,65 @@ namespace Parse {
 		parser.Emit(Instruction::Literal, Variant(str));
 	}
 
-	static String VariableExpression(DataParser& parser, const String& address_prefix)
+	static void VariableExpression(DataParser& parser, const String& name)
 	{
-		if (parser.Look() == '[')
+		String address = name;
+		bool dynamic = false;
+		while (parser.Look() == '[')
 		{
-			parser.Next();
-			String prefix = address_prefix;
-
-			prefix.push_back('[');
-
-			// Backup program state before trying to parse number inside brackets.
-			// Could turn out to be expression and needs reparsing
-			auto backup_state = parser.GetProgramState();
-
-			String index = FindNumberLiteral(parser, true);
-			if (!index.empty() && parser.Look() == ']')
+			parser.Match('[');
+			address += '[';
+			const auto subscript = parser.TryLiteralIndex(address);
+			if (subscript == DataParser::Subscript::Invalid)
+			{
+				parser.Error("Invalid array index.");
+				return;
+			}
+			if (subscript == DataParser::Subscript::Expression)
+			{
+				// Keep the computed prefix on the stack and collect each subsequent literal segment in address.
+				parser.Emit(Instruction::Literal, Variant(std::move(address)));
+				if (dynamic)
+				{
+					parser.Pop(Register::L);
+					parser.Emit(Instruction::Add);
+				}
+				parser.Push();
+				Expression(parser);
+				parser.Match(']', false);
+				parser.Emit(Instruction::CastToInt);
+				parser.Pop(Register::L);
+				parser.Emit(Instruction::Add);
+				parser.Push();
+				dynamic = true;
+				address.clear();
+			}
+			address += ']';
+			parser.SkipWhitespace();
+			if (parser.Look() == '.')
 			{
 				parser.Next();
-				prefix.append(index);
-				prefix.push_back(']');
-				return VariableExpression(parser, prefix);
-			}
-			else
-			{
-				parser.SetProgramState(backup_state);
-
-				parser.Emit(Instruction::Literal, Variant(prefix));
-				parser.Push();
-
-				Expression(parser);
-				parser.Emit(Instruction::CastToInt);
-				parser.Push();
-
-				parser.Match(']');
-				VariableExpression(parser, "]");
-
-				parser.Pop(Register::L);
-				parser.Emit(Instruction::Add, Variant());
-				parser.Pop(Register::L);
-				parser.Emit(Instruction::Add, Variant());
-
-				return "";
+				const String member = VariableOrFunctionName(parser, nullptr);
+				if (member.empty() || member.back() == '.' || member.find("..") != String::npos)
+				{
+					parser.Error("Expected a member name after an array subscript.");
+					return;
+				}
+				address += '.';
+				address += member;
 			}
 		}
-		else if (parser.Look() == '.')
+
+		if (dynamic)
 		{
-			parser.Next();
-			return VariableExpression(parser, address_prefix + ".");
+			parser.AddVariableAddress(name);
+			parser.Emit(Instruction::Literal, Variant(std::move(address)));
+			parser.Pop(Register::L);
+			parser.Emit(Instruction::Add);
+			parser.Emit(Instruction::DynamicVariable);
 		}
 		else
-		{
-			String next = VariableOrFunctionName(parser, nullptr);
-			if (next.empty())
-			{
-				if (!address_prefix.empty())
-					parser.Emit(Instruction::Literal, Variant(address_prefix));
-				return address_prefix;
-			}
-			return VariableExpression(parser, address_prefix + next);
-		}
+			parser.Variable(address);
 	}
 
 	static void VariableOrFunction(DataParser& parser)
@@ -681,26 +690,7 @@ namespace Parse {
 			Function(parser, Instruction::TransformFnc, std::move(name), false);
 		}
 		else if (parser.Look() == '[')
-		{
-			// Backup program state before trying to parse part inside brackets.
-			// Could turn out to be expression and needs reparsing
-			auto backup_state = parser.GetProgramState();
-
-			String full_address = VariableExpression(parser, name);
-
-			if (!full_address.empty())
-			{
-				parser.SetProgramState(backup_state);
-				parser.Variable(full_address);
-			}
-			else
-			{
-				// add the root of a variable expression as dependency into the address list
-				parser.AddVariableAddress(name);
-
-				parser.Emit(Instruction::DynamicVariable, Variant());
-			}
-		}
+			VariableExpression(parser, name);
 		else
 			parser.Variable(name);
 	}
@@ -894,6 +884,24 @@ static String DumpProgram(const Program& program)
 	return str;
 }
 
+static bool ConvertArrayIndex(const Variant& value, int& index)
+{
+	if (value.GetType() == Variant::STRING)
+	{
+		const String text = StringUtilities::StripWhitespace(value.GetReference<String>());
+		const char* end = text.data() + text.size();
+		const auto result = std::from_chars(text.data(), end, index);
+		return result.ec == std::errc() && result.ptr == end && index >= 0;
+	}
+
+	// Keep truncation for fractional results, but check the range before narrowing (including NaN and infinity).
+	double number;
+	if (!value.GetInto(number) || !(number >= 0 && number < double(std::numeric_limits<int>::max()) + 1))
+		return false;
+	index = static_cast<int>(number);
+	return true;
+}
+
 class DataInterpreter {
 public:
 	DataInterpreter(const Program& program, const AddressList& addresses, DataExpressionInterface expression_interface) :
@@ -1078,11 +1086,13 @@ private:
 		break;
 		case Instruction::CastToInt:
 		{
-			int tmp;
-			if (!R.GetInto(tmp))
-				return Error("Could not cast value to int.");
-			else
-				R = tmp;
+			int index;
+			if (!ConvertArrayIndex(R, index))
+			{
+				Log::Message(Log::LT_WARNING, "Invalid array index in data expression.");
+				return false;
+			}
+			R = index;
 		}
 		break;
 		case Instruction::JumpIfZero:

@@ -5,6 +5,24 @@
 
 using namespace Rml;
 
+TEST_CASE("Data addresses require complete non-negative array indices")
+{
+	const DataAddress address = ParseAddress("grid[ 12 ][0].value");
+	REQUIRE(address.size() == 4);
+	CHECK(address[0].name == "grid");
+	CHECK(address[1].index == 12);
+	CHECK(address[2].index == 0);
+	CHECK(address[3].name == "value");
+
+	for (const char* invalid : {"", "  ", "grid.", "grid.   ", "grid[0].\t\r\n", "grid]", "grid[", "grid[]", "grid[-1]", "grid[1x]", "grid[1]]",
+			 "grid[1]value", "grid[1]junk[2]", "grid[9999999999999999999999999]"})
+	{
+		CAPTURE(invalid);
+		CHECK(ParseAddress(invalid).empty());
+	}
+	CHECK(ParseAddress(String("grid[0]\0junk", 12)).empty());
+}
+
 TEST_CASE("Data variables")
 {
 	using IntVector = Vector<int>;

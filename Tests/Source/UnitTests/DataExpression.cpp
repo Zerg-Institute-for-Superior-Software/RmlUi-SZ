@@ -66,14 +66,17 @@ TEST_CASE("Data expressions")
 	String color_name = "color";
 	Colourb color_value = Colourb(180, 100, 255);
 	std::vector<String> num_multi = {"left", "right"};
+	std::vector<std::vector<String>> grid = {{"a", "b"}, {"c", "d"}};
 
 	DataModelConstructor constructor(&model);
 	constructor.RegisterArray<std::vector<String>>();
+	constructor.RegisterArray<std::vector<std::vector<String>>>();
 
 	constructor.Bind("radius", &radius);
 	constructor.Bind("color_name", &color_name);
 	constructor.Bind("num_trolls", &num_trolls);
 	constructor.Bind("num_multi", &num_multi);
+	constructor.Bind("grid", &grid);
 	constructor.BindFunc("color_value", [&](Variant& variant) { variant = ToString(color_value); });
 
 	constructor.RegisterTransformFunc("concatenate", [](const VariantList& arguments) -> Variant {
@@ -172,4 +175,38 @@ TEST_CASE("Data expressions")
 	// Test that only one side of ternary is evaluated
 	CHECK(TestExpression("true ? num_multi[0] : num_multi[999]") == "left");
 	CHECK(TestExpression("false ? num_multi[999] : num_multi[1]") == "right");
+
+	// A leading number may be the first operand of a computed index.
+	CHECK(TestExpression("num_multi[ 1 ]") == "right");
+	CHECK(TestExpression("num_multi[' 1 ']") == "right");
+	CHECK(TestExpression("num_multi[3 / 2]") == "right");
+	CHECK(TestExpression("num_multi[1 + 0]") == "right");
+	CHECK(TestExpression("num_multi[4 - num_trolls]") == "right");
+	CHECK(TestExpression("num_multi[ -2 + num_trolls ]") == "right");
+	CHECK(TestExpression("grid[1][0]") == "c");
+	CHECK(TestExpression("grid[num_trolls - 2] [0]") == "c");
+	CHECK(TestExpression("grid[num_trolls - 2] .size") == "2");
+	CHECK(TestExpression("grid[ 1 ] [ num_trolls - 3 ]") == "c");
+	CHECK(TestExpression("grid[1][num_trolls - 2]") == "d");
+	CHECK(TestExpression("grid[3 - num_trolls][1]") == "b");
+	CHECK(TestExpression("grid[ 4 - num_trolls ][ num_trolls - 3 ]") == "c");
+
+	// Invalid literals must fail at parse time even when another index is computed.
+	CHECK_FALSE(DataParser("grid[num_trolls - 2][-1]", interface).Parse(false));
+	CHECK_FALSE(DataParser("grid[99999999999999999999][num_trolls - 2]", interface).Parse(false));
+	CHECK_FALSE(DataParser("grid[num_trolls - 2].", interface).Parse(false));
+	CHECK_FALSE(DataParser("grid[num_trolls - 2].row..value", interface).Parse(false));
+}
+
+TEST_CASE("Data expressions reject invalid computed indices before narrowing")
+{
+	int index;
+	CHECK_FALSE(ConvertArrayIndex(Variant(std::numeric_limits<double>::quiet_NaN()), index));
+	CHECK_FALSE(ConvertArrayIndex(Variant(std::numeric_limits<double>::infinity()), index));
+	CHECK_FALSE(ConvertArrayIndex(Variant(-1), index));
+	CHECK_FALSE(ConvertArrayIndex(Variant(double(std::numeric_limits<int>::max()) + 1), index));
+	CHECK_FALSE(ConvertArrayIndex(Variant("1x"), index));
+	CHECK_FALSE(ConvertArrayIndex(Variant("9999999999999999999999999"), index));
+	REQUIRE(ConvertArrayIndex(Variant(double(std::numeric_limits<int>::max())), index));
+	CHECK(index == std::numeric_limits<int>::max());
 }
