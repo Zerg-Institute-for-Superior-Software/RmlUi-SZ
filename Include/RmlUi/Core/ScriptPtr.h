@@ -100,7 +100,7 @@ public:
 		if (!elem)
 			return nullptr;
 
-		Element* parent = elem->GetParentNode();
+		auto* parent = elem->GetParentNode();
 		if (!parent)
 			return nullptr;
 

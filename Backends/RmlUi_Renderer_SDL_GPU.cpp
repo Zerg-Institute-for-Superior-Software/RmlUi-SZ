@@ -3,6 +3,7 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/FileInterface.h>
 #include <RmlUi/Core/Log.h>
+#include <RmlUi/Core/Math.h>
 #include <RmlUi/Core/Types.h>
 #include <SDL3_image/SDL_image.h>
 
@@ -392,10 +393,12 @@ void RenderInterface_SDL_GPU::EnableScissorRegion(bool enable)
 
 void RenderInterface_SDL_GPU::SetScissorRegionCommand::Update(RenderInterface_SDL_GPU& interface)
 {
-	const int x_min = Rml::Math::Clamp(region.Left(), 0, interface.swapchain_width);
-	const int x_max = Rml::Math::Clamp(region.Right(), x_min, interface.swapchain_width);
-	const int y_min = Rml::Math::Clamp(region.Top(), 0, interface.swapchain_height);
-	const int y_max = Rml::Math::Clamp(region.Bottom(), y_min, interface.swapchain_height);
+	const int max_width = static_cast<int>(interface.swapchain_width);
+	const int max_height = static_cast<int>(interface.swapchain_height);
+	const int x_min = Rml::Math::Clamp(region.Left(), 0, max_width);
+	const int x_max = Rml::Math::Clamp(region.Right(), x_min, max_width);
+	const int y_min = Rml::Math::Clamp(region.Top(), 0, max_height);
+	const int y_max = Rml::Math::Clamp(region.Bottom(), y_min, max_height);
 	interface.scissor.x = x_min;
 	interface.scissor.w = x_max - x_min;
 	interface.scissor.y = y_min;
