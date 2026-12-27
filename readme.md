@@ -35,43 +35,45 @@ RmlUi-SZ tracks head-to-head performance against upstream `mikke89/RmlUi` (`upst
   </picture>
 </p>
 
-> **Headline (`RmlUi-SZ 3763c5979b` vs `upstream/master c77e89e5b3`):** **1.41×** geometric mean speedup across all 24 benchmarks (peak **20.3×** on `text_wrap_break_word`, 6 faster / 18 parity / 0 slower, 1/24 zero steady-state allocations). Measured on Windows (MSVC x64, `Release`, 5 ABBA-interleaved rounds).
+> RmlUi-SZ `5e0fd89e79` achieved a **1.51× geometric mean speedup** over upstream `c77e89e5b3` across 26 benchmarks. **15 faster, 8 within 5%, 3 slower.** The biggest gain came from `text_wrap_break_word` at **22.4×**. Measured over 11 interleaved rounds on Windows (MSVC x64, `Release`).
 
 <details>
 <summary><strong>View full head-to-head numbers &amp; reproduction command</strong></summary>
 
 | Benchmark | Category | Upstream p50 | RmlUi-SZ p50 | Speedup | Allocs/iter (Up / SZ) |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `rcss_parse_stylesheet_256` | parse | 2.72 ms | 2.58 ms | **1.05×** | 7940 / 7940 |
-| `rml_load_document_medium` | parse | 383.9 µs | 379.1 µs | 1.01× | 1682 / 1682 |
-| `rml_get_inner_rml_serialize` | parse | 60.00 µs | 61.50 µs | 0.98× | 614 / 614 |
-| `rml_set_inner_rml_100` | parse | 523.5 µs | 543.8 µs | 0.96× | 3414 / 3414 |
-| `selector_class_toggle_500` | style | 465.5 µs | 463.2 µs | 1.00× | 900 / 900 |
-| `selector_pseudo_toggle_500` | style | 438.3 µs | 439.7 µs | 1.00× | 750 / 750 |
-| `custom_prop_var_cascade` | style | 316.8 µs | 319.1 µs | 0.99× | 902 / 902 |
-| `selector_query_all_500` | style | 17.50 µs | 18.40 µs | 0.95× | 33 / 33 |
-| `layout_flexbox_nested_deep` | layout | 4.43 ms | 269.7 µs | **16.4×** | 28256 / 1586 |
-| `layout_table_64x6` | layout | 563.7 µs | 546.2 µs | 1.03× | 3944 / 3944 |
-| `layout_flexbox_grid_120` | layout | 561.6 µs | 552.6 µs | 1.02× | 2754 / 2754 |
-| `layout_partial_dirty_leaf` | layout | 339.4 µs | 337.0 µs | 1.01× | 2057 / 2057 |
-| `layout_block_inline_doc` | layout | 137.0 µs | 137.8 µs | 0.99× | 1198 / 1198 |
-| `text_wrap_break_word` | text | 28.89 ms | 1.42 ms | **20.3×** | 7228 / 6840 |
-| `text_wrap_break_all` | text | 354.6 µs | 110.9 µs | **3.20×** | 542 / 506 |
-| `text_utf8_transform_1k` | text | 46.90 µs | 46.50 µs | 1.01× | 332 / 331 |
-| `databind_expr_eval_100` | databind | 173.5 µs | 171.7 µs | 1.01× | 828 / 814 |
-| `databind_list_update_200` | databind | 693.3 µs | 690.6 µs | 1.00× | 2931 / 2915 |
-| `databind_list_rebuild_200` | databind | 965.6 µs | 971.1 µs | 0.99× | 3589 / 3577 |
-| `render_scroll_viewport_300` | render | 92.90 µs | 45.90 µs | **2.02×** | 0 / 14 |
-| `render_steady_frame_500` | render | 100.4 µs | 59.40 µs | **1.69×** | 0 / 0 |
-| `render_rounded_borders_100` | render | 299.1 µs | 311.3 µs | 0.96× | 2730 / 2510 |
-| `anim_transform_step_100` | anim | 141.8 µs | 136.3 µs | 1.04× | 600 / 600 |
-| `core_string_utf8_ops` | anim | 900 ns | 900 ns | 1.00× | 9 / 9 |
+| `rml_get_inner_rml_serialize` | parse | 55.00 µs | 30.00 µs | **1.83×** | 614 / 17 |
+| `rml_set_inner_rml_100` | parse | 750.3 µs | 568.6 µs | **1.32×** | 3414 / 3414 |
+| `rcss_parse_stylesheet_256` | parse | 3.55 ms | 3.10 ms | **1.15×** | 7940 / 7940 |
+| `rml_load_document_medium` | parse | 458.2 µs | 407.6 µs | **1.12×** | 1682 / 1682 |
+| `dom_lookup_class_500` | style | 24.80 µs | 8.90 µs | **2.79×** | 278 / 44 |
+| `selector_class_toggle_500` | style | 592.4 µs | 474.4 µs | **1.25×** | 900 / 900 |
+| `selector_query_all_500` | style | 19.30 µs | 19.10 µs | 1.01× | 33 / 33 |
+| `selector_attr_token_500` | style | 20.20 µs | 20.80 µs | 0.97× | 20 / 20 |
+| `selector_pseudo_toggle_500` | style | 431.5 µs | 447.4 µs | 0.96× | 750 / 750 |
+| `custom_prop_var_cascade` | style | 312.8 µs | 437.0 µs | 0.72× | 902 / 902 |
+| `layout_flexbox_nested_deep` | layout | 5.59 ms | 390.1 µs | **14.3×** | 28256 / 1554 |
+| `layout_block_inline_doc` | layout | 230.2 µs | 134.4 µs | **1.71×** | 1198 / 874 |
+| `layout_flexbox_grid_120` | layout | 627.6 µs | 581.8 µs | **1.08×** | 2754 / 2754 |
+| `layout_partial_dirty_leaf` | layout | 370.9 µs | 357.2 µs | 1.04× | 2057 / 2057 |
+| `layout_table_64x6` | layout | 590.2 µs | 732.7 µs | 0.81× | 3944 / 3944 |
+| `text_wrap_break_word` | text | 30.95 ms | 1.38 ms | **22.4×** | 7228 / 6840 |
+| `text_wrap_break_all` | text | 330.2 µs | 114.9 µs | **2.87×** | 542 / 506 |
+| `text_utf8_transform_1k` | text | 51.20 µs | 38.10 µs | **1.34×** | 332 / 119 |
+| `databind_list_rebuild_200` | databind | 1.20 ms | 988.4 µs | **1.22×** | 3589 / 3577 |
+| `databind_list_update_200` | databind | 790.5 µs | 782.3 µs | 1.01× | 2931 / 2915 |
+| `databind_expr_eval_100` | databind | 179.4 µs | 177.7 µs | 1.01× | 828 / 814 |
+| `render_scroll_viewport_300` | render | 90.30 µs | 47.10 µs | **1.92×** | 0 / 14 |
+| `render_steady_frame_500` | render | 98.40 µs | 61.70 µs | **1.59×** | 0 / 0 |
+| `render_rounded_borders_100` | render | 295.1 µs | 319.1 µs | 0.92× | 2730 / 2510 |
+| `core_string_utf8_ops` | anim | 900 ns | 900 ns | 1.00× | 9 / 6 |
+| `anim_transform_step_100` | anim | 145.3 µs | 148.4 µs | 0.98× | 600 / 600 |
 
 Full table & JSON receipt: [docs/benchmarks/RESULTS.md](docs/benchmarks/RESULTS.md) · [docs/benchmarks/latest.json](docs/benchmarks/latest.json).
 
 ```bash
 # Run an apples-to-apples ABBA-interleaved comparison against upstream/master and refresh the charts
-python Tests/bench/compare_upstream.py --update-readme
+python Tests/bench/compare_upstream.py --update-readme --rounds 11 --pin-cpu 3
 ```
 
 </details>

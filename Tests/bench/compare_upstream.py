@@ -781,6 +781,20 @@ def render_svg(report: dict[str, Any], theme: str) -> str:
     return "\n".join(out)
 
 
+def reproduction_command(meta: dict[str, Any]) -> str:
+    command = f"python Tests/bench/compare_upstream.py --update-readme --rounds {meta['rounds']}"
+    affinity = meta.get("pinned_cpu", "").split()
+    if len(affinity) >= 2 and affinity[0] == "CPU" and affinity[1].isdigit():
+        command += f" --pin-cpu {affinity[1]}"
+    elif affinity == ["unpinned"]:
+        command += " --pin-cpu -1"
+    if meta.get("iterations_override"):
+        command += f" --iterations {int(meta['iterations_override'])}"
+    if meta.get("warmup", 8) != 8:
+        command += f" --warmup {int(meta['warmup'])}"
+    return command
+
+
 def render_results_markdown(report: dict[str, Any]) -> str:
     meta = report["meta"]
     summary = report["summary"]
@@ -802,7 +816,11 @@ def render_results_markdown(report: dict[str, Any]) -> str:
         f"- **Host**: {meta['platform']} · {meta['cpu']} ({meta['cpu_cores']} logical cores)",
         f"- **Build**: Identical CMake `{meta['build_type']}` static build (`{meta['compiler']}`, `-DRMLUI_FONT_ENGINE=none`), compiling the exact same public-API `Tests/bench/rmlui_sz_bench.cpp` against both trees.",
         f"- **Protocol**: {meta['rounds']} ABBA-interleaved rounds (`upstream → rmlui-sz → rmlui-sz → upstream`), pinned to `{meta.get('pinned_cpu', 'unpinned')}`, reporting median of round p50 latencies.",
-        f"- **Summary**: **{fmt_speedup(summary['geomean_speedup'])}** geometric mean speedup across {summary['total']} benchmarks (**{fmt_speedup(summary['peak_speedup'])}** peak on `{summary['peak_name']}`; {summary['faster_count']} faster, {summary['parity_count']} parity within ±5%, {summary['slower_count']} slower; {summary['zero_alloc_count']}/{summary['total']} zero steady-state allocations).",
+        "",
+        f"RmlUi-SZ achieved a **{fmt_speedup(summary['geomean_speedup'])} geometric mean speedup** across {summary['total']} benchmarks. "
+        f"It ran faster in {summary['faster_count']}, stayed within 5% of upstream in {summary['parity_count']}, "
+        f"and ran slower in {summary['slower_count']}. The largest speedup was **{fmt_speedup(summary['peak_speedup'])}** "
+        f"on `{summary['peak_name']}`.",
         "",
         "## Full Results",
         "",
@@ -821,7 +839,7 @@ def render_results_markdown(report: dict[str, Any]) -> str:
             "## Reproducing Locally",
             "",
             "```bash",
-            "python Tests/bench/compare_upstream.py --update-readme",
+            reproduction_command(meta),
             "```",
             "",
         ]
@@ -842,12 +860,11 @@ def render_readme_block(report: dict[str, Any]) -> str:
         "  </picture>",
         "</p>",
         "",
-        f"> **Headline (`RmlUi-SZ {meta['rmlui_sz']['sha']}` vs `upstream/master {meta['upstream']['sha']}`):** "
-        f"**{fmt_speedup(summary['geomean_speedup'])}** geometric mean speedup across all {summary['total']} benchmarks "
-        f"(peak **{fmt_speedup(summary['peak_speedup'])}** on `{summary['peak_name']}`, "
-        f"{summary['faster_count']} faster / {summary['parity_count']} parity / {summary['slower_count']} slower, "
-        f"{summary['zero_alloc_count']}/{summary['total']} zero steady-state allocations). "
-        f"Measured on {meta['platform']} ({meta['compiler']}, `{meta['build_type']}`, {meta['rounds']} ABBA-interleaved rounds).",
+        f"> RmlUi-SZ `{meta['rmlui_sz']['sha']}` achieved a **{fmt_speedup(summary['geomean_speedup'])} geometric mean speedup** "
+        f"over upstream `{meta['upstream']['sha']}` across {summary['total']} benchmarks. "
+        f"**{summary['faster_count']} faster, {summary['parity_count']} within 5%, {summary['slower_count']} slower.** "
+        f"The biggest gain came from `{summary['peak_name']}` at **{fmt_speedup(summary['peak_speedup'])}**. "
+        f"Measured over {meta['rounds']} interleaved rounds on {meta['platform']} ({meta['compiler']}, `{meta['build_type']}`).",
         "",
         "<details>",
         "<summary><strong>View full head-to-head numbers &amp; reproduction command</strong></summary>",
@@ -868,7 +885,7 @@ def render_readme_block(report: dict[str, Any]) -> str:
             "",
             "```bash",
             "# Run an apples-to-apples ABBA-interleaved comparison against upstream/master and refresh the charts",
-            "python Tests/bench/compare_upstream.py --update-readme",
+            reproduction_command(meta),
             "```",
             "",
             "</details>",
