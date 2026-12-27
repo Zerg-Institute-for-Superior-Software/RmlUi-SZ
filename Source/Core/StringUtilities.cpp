@@ -1,5 +1,6 @@
 #include "../../Include/RmlUi/Core/StringUtilities.h"
 #include "../../Include/RmlUi/Core/Log.h"
+#include "StringUtilitiesInternal.h"
 #include <algorithm>
 #include <limits.h>
 #include <sstream>
@@ -140,18 +141,29 @@ RMLUICORE_API String StringUtilities::EncodeRml(const String& string)
 {
 	String result;
 	result.reserve(string.size());
-	for (char c : string)
-	{
-		switch (c)
-		{
-		case '<': result += "&lt;"; break;
-		case '>': result += "&gt;"; break;
-		case '&': result += "&amp;"; break;
-		case '"': result += "&quot;"; break;
-		default: result += c; break;
-		}
-	}
+	AppendEncodedRml(result, string);
 	return result;
+}
+
+void StringUtilities::AppendEncodedRml(String& output, const String& input)
+{
+	size_t start = 0;
+	for (size_t i = 0; i < input.size(); ++i)
+	{
+		const char* entity;
+		switch (input[i])
+		{
+		case '<': entity = "&lt;"; break;
+		case '>': entity = "&gt;"; break;
+		case '&': entity = "&amp;"; break;
+		case '"': entity = "&quot;"; break;
+		default: continue;
+		}
+		output.append(input, start, i - start);
+		output += entity;
+		start = i + 1;
+	}
+	output.append(input, start, input.size() - start);
 }
 
 String StringUtilities::DecodeRml(const String& s)
@@ -189,55 +201,29 @@ String StringUtilities::DecodeRml(const String& s)
 			}
 			else if (i + 2 < size && s[i + 1] == '#')
 			{
-				size_t start = i + 2;
-				if (s[i + 2] == 'x')
+				const bool hexadecimal = CharToLower(s[i + 2]) == 'x';
+				const uint32_t base = hexadecimal ? 16 : 10;
+				const size_t start = i + (hexadecimal ? 3 : 2);
+				uint32_t code_point = 0;
+				size_t pos = start;
+				// Keep the eight-digit limit so even the largest hex value fits in uint32_t.
+				for (; pos < size && pos - start < 8; ++pos)
 				{
-					start++;
-					size_t j = 0;
-					for (; j < 8 && start + j < size; j++)
-					{
-						const auto& c = s[start + j];
-						if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
-							break;
-					}
-
-					if (j > 0 && start + j < size && s[start + j] == ';')
-					{
-						String tmp = s.substr(start, j);
-						const char* begin = tmp.c_str();
-						char* end = nullptr;
-						unsigned long code_point = strtoul(begin, &end, 16);
-						if (code_point != 0 && code_point <= 0x10FFFF)
-						{
-							result += ToUTF8(static_cast<Character>(code_point));
-							i = start + size_t(end - begin) + 1;
-							continue;
-						}
-					}
+					const char c = CharToLower(s[pos]);
+					if (c >= '0' && c <= '9')
+						code_point = code_point * base + uint32_t(c - '0');
+					else if (hexadecimal && c >= 'a' && c <= 'f')
+						code_point = code_point * base + uint32_t(c - 'a' + 10);
+					else
+						break;
 				}
-				else
-				{
-					size_t j = 0;
-					for (; j < 8 && start + j < size; j++)
-					{
-						const auto& c = s[start + j];
-						if (!(c >= '0' && c <= '9'))
-							break;
-					}
 
-					if (j > 0 && start + j < size && s[start + j] == ';')
-					{
-						String tmp = s.substr(start, j);
-						const char* begin = tmp.c_str();
-						char* end = nullptr;
-						unsigned long code_point = strtoul(begin, &end, 10);
-						if (code_point != 0 && code_point <= 0x10FFFF)
-						{
-							result += ToUTF8(static_cast<Character>(code_point));
-							i = start + size_t(end - begin) + 1;
-							continue;
-						}
-					}
+				// Preserve malformed references, NUL and invalid Unicode scalars verbatim.
+				if (pos < size && s[pos] == ';' && code_point != 0 && code_point <= 0x10FFFF && (code_point < 0xD800 || code_point > 0xDFFF))
+				{
+					result += ToUTF8(static_cast<Character>(code_point));
+					i = pos + 1;
+					continue;
 				}
 			}
 		}
@@ -249,6 +235,9 @@ String StringUtilities::DecodeRml(const String& s)
 
 String StringUtilities::Replace(String subject, const String& search, const String& replace)
 {
+	if (search.empty())
+		return subject;
+
 	size_t pos = 0;
 	while ((pos = subject.find(search, pos)) != String::npos)
 	{

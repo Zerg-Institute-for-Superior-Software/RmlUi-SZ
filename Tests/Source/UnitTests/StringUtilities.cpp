@@ -170,6 +170,14 @@ TEST_CASE("FormatString")
 	}
 }
 
+TEST_CASE("StringUtilities::Replace.empty_search")
+{
+	CHECK(StringUtilities::Replace("sample", "", "insert") == "sample");
+	CHECK(StringUtilities::Replace("sample", "", "") == "sample");
+	CHECK(StringUtilities::Replace("", "", "insert").empty());
+	CHECK(StringUtilities::Replace("aaaa", "aa", "aaa") == "aaaaaa");
+}
+
 TEST_CASE("StringUtilities::DecodeRml.truncated_entities")
 {
 	using namespace Rml::StringUtilities;
@@ -185,4 +193,22 @@ TEST_CASE("StringUtilities::DecodeRml.truncated_entities")
 	CHECK(DecodeRml("&#x12") == "&#x12");
 	CHECK(DecodeRml("&#12345678") == "&#12345678");
 	CHECK(DecodeRml("&#xFFFFFFFF;") == "&#xFFFFFFFF;");
+}
+
+TEST_CASE("StringUtilities::DecodeRml.numeric_entities")
+{
+	using namespace Rml::StringUtilities;
+
+	CHECK(DecodeRml("&#00000065;&#X00000042;&#x43;") == "ABC");
+	CHECK(DecodeRml("&#X1f600;") == "\xF0\x9F\x98\x80");
+	CHECK(DecodeRml("&#xD7FF;&#57344;") == "\xED\x9F\xBF\xEE\x80\x80");
+	CHECK(DecodeRml("&#1114111;&#X10fFfF;") == "\xF4\x8F\xBF\xBF\xF4\x8F\xBF\xBF");
+
+	for (const char* invalid : {"&#0;", "&#X00;", "&#55296;", "&#57343;", "&#xD800;", "&#Xdfff;", "&#1114112;", "&#x110000;", "&#;", "&#X;", "&#-1;",
+			 "&#x+1;", "&#1a;", "&#xG;", "&#000000065;", "&#x000000041;"})
+	{
+		CHECK(DecodeRml(invalid) == invalid);
+	}
+
+	CHECK(DecodeRml("&#xD800;&amp;&#65;") == "&#xD800;&A");
 }

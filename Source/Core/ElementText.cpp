@@ -17,6 +17,7 @@
 #include "ComputeProperty.h"
 #include "ElementDefinition.h"
 #include "ElementStyle.h"
+#include "StringUtilitiesInternal.h"
 #include "TransformState.h"
 #include <algorithm>
 #include <limits>
@@ -624,7 +625,7 @@ void ElementText::OnDpRatioChange()
 
 void ElementText::GetRML(String& content, const GetRMLConfig& /*config*/)
 {
-	content += StringUtilities::EncodeRml(text);
+	StringUtilities::AppendEncodedRml(content, text);
 }
 
 bool ElementText::UpdateFontEffects()

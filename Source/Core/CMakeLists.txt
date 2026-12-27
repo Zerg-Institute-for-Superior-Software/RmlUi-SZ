@@ -176,6 +176,7 @@ add_library(rmlui_core
 	StreamFile.h
 	StreamMemory.cpp
 	StringUtilities.cpp
+	StringUtilitiesInternal.h
 	StyleSheet.cpp
 	StyleSheetContainer.cpp
 	StyleSheetFactory.cpp
