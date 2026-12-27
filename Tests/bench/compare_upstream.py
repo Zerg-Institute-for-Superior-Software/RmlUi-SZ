@@ -186,6 +186,13 @@ def detect_compiler_label(build_dir: Path) -> str:
             compiler_path = line.split("=", 1)[1].strip()
         elif line.startswith("CMAKE_CXX_COMPILER_ID:"):
             compiler_id = line.split("=", 1)[1].strip()
+    # Visual Studio records the selected compiler in the generated platform file, not the cache.
+    if not compiler_id and not compiler_path:
+        for path in (build_dir / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.startswith('set(CMAKE_CXX_COMPILER_ID "'):
+                    compiler_id = line.split('"')[1]
+                    break
     lower = compiler_path.lower()
     if "cl.exe" in lower or compiler_id == "MSVC":
         return "MSVC x64"
@@ -249,7 +256,8 @@ def build_bench_binary(
     print(f"[bench] Configuring {label} ({build_type})...")
     run_cmd(configure_cmd, env=build_env)
     print(f"[bench] Building {label} rmlui_sz_bench...")
-    run_cmd(["cmake", "--build", str(build_dir), "--target", "rmlui_sz_bench", "--parallel"], env=build_env)
+    # Multi-config generators (Visual Studio, Xcode) ignore CMAKE_BUILD_TYPE and otherwise build Debug.
+    run_cmd(["cmake", "--build", str(build_dir), "--config", build_type, "--target", "rmlui_sz_bench", "--parallel"], env=build_env)
 
     exe_name = "rmlui_sz_bench.exe" if platform.system() == "Windows" else "rmlui_sz_bench"
     for cand in (build_dir / exe_name, build_dir / build_type / exe_name):

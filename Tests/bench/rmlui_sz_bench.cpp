@@ -677,6 +677,18 @@ int main(int argc, char** argv)
 			g_sink += matched.size();
 		});
 
+		run("dom_lookup_class_500", "style", 120, [&] {
+			Rml::ElementList matched;
+			container->GetElementsByClassName(matched, "cell");
+			g_sink += matched.size();
+		});
+
+		run("selector_attr_token_500", "style", 120, [&] {
+			Rml::ElementList matched;
+			container->QuerySelectorAll(matched, "[class~=cell]");
+			g_sink += matched.size();
+		});
+
 		bool toggle_var = false;
 		run("custom_prop_var_cascade", "style", 80, [&] {
 			toggle_var = !toggle_var;
