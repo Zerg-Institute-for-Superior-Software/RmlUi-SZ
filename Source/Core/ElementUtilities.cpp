@@ -25,12 +25,15 @@ namespace Rml {
 
 static void PushLogicalChildren(Queue<Element*>& search_queue, Element* element)
 {
-	if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
+	if (element->GetNumChildren(true) != element->GetNumChildren(false))
 	{
-		if (Element* select_box = select->GetSelectBoxElement())
+		if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
 		{
-			for (int i = 0; i < select_box->GetNumChildren(); i++)
-				search_queue.push(select_box->GetChild(i));
+			if (Element* select_box = select->GetSelectBoxElement())
+			{
+				for (int i = 0; i < select_box->GetNumChildren(); i++)
+					search_queue.push(select_box->GetChild(i));
+			}
 		}
 	}
 	for (int i = 0; i < element->GetNumChildren(); i++)

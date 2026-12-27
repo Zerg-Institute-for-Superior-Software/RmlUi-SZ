@@ -1620,12 +1620,15 @@ static Element* QuerySelectorMatchChildren(const StyleSheetNodeListRaw& nodes, E
 
 static Element* QuerySelectorMatchRecursive(const StyleSheetNodeListRaw& nodes, Element* element, Element* scope)
 {
-	if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
+	if (element->GetNumChildren(true) != element->GetNumChildren(false))
 	{
-		if (Element* select_box = select->GetSelectBoxElement())
+		if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
 		{
-			if (Element* match = QuerySelectorMatchChildren(nodes, select_box, scope))
-				return match;
+			if (Element* select_box = select->GetSelectBoxElement())
+			{
+				if (Element* match = QuerySelectorMatchChildren(nodes, select_box, scope))
+					return match;
+			}
 		}
 	}
 
@@ -1660,10 +1663,13 @@ static void QuerySelectorAllMatchChildren(ElementList& matching_elements, const 
 
 static void QuerySelectorAllMatchRecursive(ElementList& matching_elements, const StyleSheetNodeListRaw& nodes, Element* element, Element* scope)
 {
-	if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
+	if (element->GetNumChildren(true) != element->GetNumChildren(false))
 	{
-		if (Element* select_box = select->GetSelectBoxElement())
-			QuerySelectorAllMatchChildren(matching_elements, nodes, select_box, scope);
+		if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
+		{
+			if (Element* select_box = select->GetSelectBoxElement())
+				QuerySelectorAllMatchChildren(matching_elements, nodes, select_box, scope);
+		}
 	}
 
 	QuerySelectorAllMatchChildren(matching_elements, nodes, element, scope);
