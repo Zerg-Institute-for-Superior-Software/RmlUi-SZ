@@ -115,11 +115,11 @@ void WidgetDropDown::OnUpdate()
 			}
 		}
 
+		// A change listener may modify the options and mark the selection dirty again.
+		selection_dirty = false;
 		Element* select_option = selected_attr_option ? selected_attr_option : (value_match_option ? value_match_option : fallback_option);
 		if (select_option)
 			SetSelection(select_option);
-
-		selection_dirty = false;
 	}
 	else
 	{
@@ -149,8 +149,7 @@ void WidgetDropDown::OnUpdate()
 		{
 			SetSelection(newly_selected_option);
 		}
-		else if (value_match_option &&
-			(!current_checked_option || current_checked_option->GetAttribute("value", String()) != select_value))
+		else if (value_match_option && (!current_checked_option || current_checked_option->GetAttribute("value", String()) != select_value))
 		{
 			SetSelection(value_match_option);
 		}
@@ -307,13 +306,6 @@ void WidgetDropDown::OnLayout()
 {
 	RMLUI_ZoneScopedNC("DropDownLayout", 0x7FFF00);
 
-	if (parent_element->IsDisabled())
-	{
-		// Propagate disabled state to selectvalue and selectarrow
-		value_element->SetPseudoClass("disabled", true);
-		button_element->SetPseudoClass("disabled", true);
-	}
-
 	// Layout the button box. The selection element layout is deferred until it is opened.
 	ElementUtilities::PositionElement(button_element, Vector2f(0, 0), ElementUtilities::TOP_RIGHT);
 
@@ -321,9 +313,21 @@ void WidgetDropDown::OnLayout()
 	value_layout_dirty = true;
 }
 
+void WidgetDropDown::OnDisabledChange()
+{
+	const bool disabled = parent_element->IsDisabled();
+	value_element->SetPseudoClass("disabled", disabled);
+	button_element->SetPseudoClass("disabled", disabled);
+	if (disabled)
+		HideSelectBox();
+}
+
 void WidgetDropDown::OnValueChange(const String& value)
 {
-	if (!lock_selection)
+	// Only skip the value lookup for SetSelection's own attribute write. Change listeners can set another value.
+	if (selection_already_updated)
+		selection_already_updated = false;
+	else
 	{
 		Element* select_option = nullptr;
 		const int num_options = selection_element->GetNumChildren();
@@ -341,36 +345,21 @@ void WidgetDropDown::OnValueChange(const String& value)
 			}
 		}
 
-		if (select_option)
-		{
-			if (!select_option->HasAttribute("selected") || !select_option->IsPseudoClassSet("checked"))
-				SetSelection(select_option);
-		}
-		else
-		{
-			// Clear stale selection markers so OnUpdate() will not revert to a previous option when options update.
-			for (int i = 0; i < num_options; i++)
-			{
-				Element* option = selection_element->GetChild(i);
-				option->RemoveAttribute("selected");
-				option->SetPseudoClass("checked", false);
-			}
-		}
+		// The value is already set. Writing it again would dispatch a second change event.
+		if (!select_option || !select_option->HasAttribute("selected") || !select_option->IsPseudoClassSet("checked"))
+			UpdateSelectionMarkers(select_option);
 	}
+
+	value_rml_dirty = true;
+	value_changed_since_last_box_format = true;
 
 	Dictionary parameters;
 	parameters["value"] = value;
 	parent_element->DispatchEvent(EventId::Change, parameters);
-
-	value_rml_dirty = true;
-	value_changed_since_last_box_format = true;
 }
 
-void WidgetDropDown::SetSelection(Element* select_option, bool force)
+bool WidgetDropDown::UpdateSelectionMarkers(Element* select_option)
 {
-	const String old_value = parent_element->GetAttribute("value", String());
-	const String new_value = select_option ? select_option->GetAttribute("value", String()) : String();
-
 	bool newly_selected = false;
 	const int num_options = selection_element->GetNumChildren();
 	for (int i = 0; i < num_options; i++)
@@ -390,15 +379,21 @@ void WidgetDropDown::SetSelection(Element* select_option, bool force)
 			option->SetPseudoClass("checked", false);
 		}
 	}
+	return newly_selected;
+}
 
-	if (force || newly_selected || (old_value != new_value))
-	{
-		lock_selection = true;
-		parent_element->SetAttribute("value", new_value);
-		lock_selection = false;
-	}
+void WidgetDropDown::SetSelection(Element* select_option, bool force)
+{
+	const String old_value = parent_element->GetAttribute("value", String());
+	const String new_value = select_option ? select_option->GetAttribute("value", String()) : String();
+	const bool newly_selected = UpdateSelectionMarkers(select_option);
 
 	value_rml_dirty = true;
+	if (force || newly_selected || (old_value != new_value))
+	{
+		selection_already_updated = true;
+		parent_element->SetAttribute("value", new_value);
+	}
 }
 
 void WidgetDropDown::SeekSelection(bool seek_forward)
@@ -549,7 +544,7 @@ void WidgetDropDown::DetachScrollEvent()
 
 void WidgetDropDown::ProcessEvent(Event& event)
 {
-	if (parent_element->IsDisabled())
+	if (parent_element->IsDisabled() && event.GetId() != EventId::Blur)
 		return;
 
 	// Process the button onclick
@@ -557,23 +552,19 @@ void WidgetDropDown::ProcessEvent(Event& event)
 	{
 	case EventId::Click:
 	{
-		if (event.GetCurrentElement()->GetParentNode() == selection_element)
+		Element* current_element = event.GetCurrentElement();
+		if (current_element->GetParentNode() == selection_element)
 		{
-			const int num_options = selection_element->GetNumChildren();
-			// Find the element in the options and fire the selection event
-			for (int i = 0; i < num_options; i++)
+			if (!current_element->HasAttribute("disabled"))
 			{
-				Element* current_element = event.GetCurrentElement();
-				if (selection_element->GetChild(i) == current_element)
+				// Change listeners may reorder the options or remove the control itself.
+				event.StopPropagation();
+				const auto control = parent_element->GetObserverPtr();
+				SetSelection(current_element);
+				if (control)
 				{
-					if (!event.GetCurrentElement()->HasAttribute("disabled"))
-					{
-						SetSelection(current_element);
-						event.StopPropagation();
-
-						HideSelectBox();
-						parent_element->Focus();
-					}
+					HideSelectBox();
+					parent_element->Focus();
 				}
 			}
 		}
@@ -683,9 +674,13 @@ void WidgetDropDown::ProcessEvent(Event& event)
 
 void WidgetDropDown::ShowSelectBox()
 {
-	if (box_visible)
+	if (box_visible || parent_element->IsDisabled())
 		return;
 
+	Element* option = GetOption(GetSelection());
+	had_selection_on_box_open = (option != nullptr);
+	if (option)
+		selected_option_on_box_open = option->GetObserverPtr();
 	selected_value_on_box_open = parent_element->GetAttribute<String>("value", "");
 	selection_element->SetProperty(PropertyId::Visibility, Property(Style::Visibility::Visible));
 	selection_element->SetPseudoClass("checked", true);
@@ -710,6 +705,7 @@ void WidgetDropDown::HideSelectBox()
 	button_element->SetPseudoClass("checked", false);
 	DetachScrollEvent();
 
+	selected_option_on_box_open.reset();
 	box_visible = false;
 }
 
@@ -718,10 +714,25 @@ void WidgetDropDown::CancelSelectBox()
 	if (!box_visible)
 		return;
 
-	if (parent_element->GetAttribute<String>("value", "") != selected_value_on_box_open)
-		parent_element->SetAttribute("value", selected_value_on_box_open);
-
+	// Values are not unique. Restore the exact option if it still represents the original value.
+	Element* option = selected_option_on_box_open.get();
 	HideSelectBox();
+	if (!had_selection_on_box_open && selected_value_on_box_open.empty())
+	{
+		// An explicitly cleared selection is distinct from an option with an empty value.
+		if (GetSelection() != -1 || !parent_element->GetValue().empty())
+		{
+			selection_dirty = false;
+			SetSelection(nullptr, true);
+		}
+	}
+	else if (option && option->GetParentNode() == selection_element && option->GetAttribute("value", String()) == selected_value_on_box_open)
+	{
+		if (!option->HasAttribute("selected") || parent_element->GetValue() != selected_value_on_box_open)
+			SetSelection(option);
+	}
+	else if (parent_element->GetValue() != selected_value_on_box_open)
+		parent_element->SetAttribute("value", selected_value_on_box_open);
 }
 
 bool WidgetDropDown::IsSelectBoxVisible()

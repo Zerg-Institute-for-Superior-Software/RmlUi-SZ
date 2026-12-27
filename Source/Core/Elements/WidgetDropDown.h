@@ -24,6 +24,8 @@ public:
 
 	/// Sets the value of the widget.
 	void OnValueChange(const String& value);
+	/// Propagates the control's disabled state to the internal elements.
+	void OnDisabledChange();
 
 	/// Sets the option element as the new selection.
 	/// @param[in] option_element The option element to select.
@@ -83,6 +85,7 @@ public:
 	Element* GetSelectBoxElement();
 
 private:
+	bool UpdateSelectionMarkers(Element* select_option);
 	void AttachScrollEvent();
 	void DetachScrollEvent();
 
@@ -95,8 +98,10 @@ private:
 	Element* value_element;
 
 	String selected_value_on_box_open;
+	ObserverPtr<Element> selected_option_on_box_open;
+	bool had_selection_on_box_open = false;
 
-	bool lock_selection = false;
+	bool selection_already_updated = false;
 	bool selection_dirty = false;
 	bool value_rml_dirty = false;
 	bool value_layout_dirty = false;

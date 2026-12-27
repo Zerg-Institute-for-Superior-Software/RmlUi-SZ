@@ -540,6 +540,195 @@ TEST_CASE("form.select.event.change")
 	TestsShell::ShutdownShell();
 }
 
+TEST_CASE("form.select.programmatic_changes")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+	ElementDocument* document = context->LoadDocumentFromMemory(event_doc_rml);
+	REQUIRE(document);
+	document->Show();
+	auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(document->GetElementById("sel"));
+	REQUIRE(select);
+
+	struct ChangeListener : EventListener {
+		Vector<String> values;
+		enum class Action { None, Redirect, InsertAndRedirect, Remove } action = Action::None;
+
+		void ProcessEvent(Event& event) override
+		{
+			values.push_back(event.GetParameter<String>("value", ""));
+			auto* control = static_cast<ElementFormControlSelect*>(event.GetCurrentElement());
+			if (action == Action::Redirect && values.back() == "c")
+				control->SetValue("d");
+			else if (action == Action::InsertAndRedirect && values.back() == "c")
+			{
+				control->Add("Extra", "extra", 0);
+				control->SetValue("d");
+			}
+			else if (action == Action::Remove && values.back() == "c")
+				control->Remove(control->GetSelection());
+		}
+	} listener;
+	select->AddEventListener(EventId::Change, &listener);
+
+	SUBCASE("Setting a value updates the option and dispatches one change")
+	{
+		select->SetValue("c");
+		CHECK(select->GetSelection() == 2);
+		REQUIRE(listener.values.size() == 1);
+		CHECK(listener.values[0] == "c");
+	}
+
+	SUBCASE("A change listener can immediately select a different value")
+	{
+		listener.action = ChangeListener::Action::Redirect;
+		select->SetSelection(2);
+		CHECK(select->GetSelection() == 3);
+		CHECK(select->GetValue() == "d");
+		context->Update();
+		CHECK(GetSelectValueRml(select) == "Sphere");
+		REQUIRE(listener.values.size() == 2);
+		CHECK(listener.values[0] == "c");
+		CHECK(listener.values[1] == "d");
+	}
+
+	SUBCASE("Inserting an option from a click listener does not select the clicked option twice")
+	{
+		listener.action = ChangeListener::Action::InsertAndRedirect;
+		select->ShowSelectBox();
+		select->GetOption(2)->Click();
+		context->Update();
+		CHECK_FALSE(select->IsSelectBoxVisible());
+		CHECK(select->GetSelection() == 4);
+		CHECK(select->GetValue() == "d");
+		CHECK(GetSelectValueRml(select) == "Sphere");
+		REQUIRE(listener.values.size() == 2);
+		CHECK(listener.values[0] == "c");
+		CHECK(listener.values[1] == "d");
+	}
+
+	SUBCASE("Removing the fallback during change schedules another selection update")
+	{
+		select->RemoveAll();
+		select->Add("Cylinder", "c");
+		select->Add("Sphere", "d");
+		listener.action = ChangeListener::Action::Remove;
+		context->Update();
+		context->Update();
+		CHECK(select->GetNumOptions() == 1);
+		CHECK(select->GetSelection() == 0);
+		CHECK(select->GetValue() == "d");
+		CHECK(GetSelectValueRml(select) == "Sphere");
+	}
+
+	select->RemoveEventListener(EventId::Change, &listener);
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("form.select.cancel")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+	ElementDocument* document = context->LoadDocumentFromMemory(event_doc_rml);
+	REQUIRE(document);
+	document->Show();
+	auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(document->GetElementById("sel"));
+	REQUIRE(select);
+
+	SUBCASE("Cancelling an empty-valued option restores an explicitly cleared selection")
+	{
+		select->SetSelection(-1);
+		select->ShowSelectBox();
+		select->SetSelection(1);
+		select->Add("Extra", "extra");
+		select->CancelSelectBox();
+		context->Update();
+		CHECK(select->GetSelection() == -1);
+		CHECK(select->GetValue().empty());
+		CHECK(GetSelectValueRml(select).empty());
+	}
+
+	SUBCASE("Distinct options can have the same empty value")
+	{
+		select->SetSelection(1);
+		select->ShowSelectBox();
+		select->SetSelection(0);
+		select->CancelSelectBox();
+		context->Update();
+		CHECK(select->GetSelection() == 1);
+		CHECK(GetSelectValueRml(select) == "Cone");
+	}
+
+	SUBCASE("Inserting an option while open preserves the original option's identity")
+	{
+		select->SetSelection(2);
+		select->ShowSelectBox();
+		select->Add("Another cylinder", "c", 0);
+		select->SetValue("d");
+		select->CancelSelectBox();
+		context->Update();
+		CHECK(select->GetSelection() == 3);
+		CHECK(GetSelectValueRml(select) == "Cylinder");
+	}
+
+	SUBCASE("A replacement option can match the removed option's original value")
+	{
+		select->SetSelection(2);
+		select->ShowSelectBox();
+		select->SetValue("d");
+		select->Remove(2);
+		select->Add("Replacement", "c");
+		select->CancelSelectBox();
+		context->Update();
+		CHECK(select->GetSelection() == 3);
+		CHECK(GetSelectValueRml(select) == "Replacement");
+	}
+
+	CHECK_FALSE(select->IsSelectBoxVisible());
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("form.select.disabled")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+	ElementDocument* document = context->LoadDocumentFromMemory(event_doc_rml);
+	REQUIRE(document);
+	document->Show();
+	auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(document->GetElementById("sel"));
+	REQUIRE(select);
+
+	select->Focus();
+	select->ShowSelectBox();
+	select->SetDisabled(true);
+	CHECK_FALSE(select->IsSelectBoxVisible());
+	select->ShowSelectBox();
+	CHECK_FALSE(select->IsSelectBoxVisible());
+
+	int checked_children = 0;
+	for (int i = 0; i < select->GetNumChildren(true); ++i)
+	{
+		Element* child = select->GetChild(i);
+		if (child->GetTagName() == "selectvalue" || child->GetTagName() == "selectarrow")
+		{
+			CHECK(child->IsPseudoClassSet("disabled"));
+			CHECK_FALSE(child->IsPseudoClassSet("focus"));
+			++checked_children;
+		}
+	}
+	CHECK(checked_children == 2);
+
+	select->SetDisabled(false);
+	for (int i = 0; i < select->GetNumChildren(true); ++i)
+		CHECK_FALSE(select->GetChild(i)->IsPseudoClassSet("disabled"));
+	select->ShowSelectBox();
+	CHECK(select->IsSelectBoxVisible());
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 TEST_CASE("ElementFormControlSelect.data_for_initial_value_and_hidden_options")
 {
 	Context* context = TestsShell::GetContext();

@@ -171,6 +171,9 @@ void ElementFormControlSelect::OnAttributeChange(const ElementAttributes& change
 
 	ElementFormControl::OnAttributeChange(changed_attributes);
 
+	if (changed_attributes.find("disabled") != changed_attributes.end())
+		widget->OnDisabledChange();
+
 	auto it = changed_attributes.find("value");
 	if (it != changed_attributes.end())
 		widget->OnValueChange(it->second.Get<String>());
