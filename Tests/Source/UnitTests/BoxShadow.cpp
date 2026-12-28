@@ -4,11 +4,48 @@
 #include "../Common/TypesToString.h"
 #include "RmlUi/Core/DecorationTypes.h"
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <doctest.h>
 
 using namespace Rml;
+
+TEST_CASE("box_shadow.renderer_isolation")
+{
+	struct ShadowRenderer : TestsRenderInterface {
+		TextureHandle SaveLayerAsTexture() override { return ++textures; }
+		size_t textures = 0;
+	};
+	TestsSystemInterface system;
+	ShadowRenderer first, second;
+	SetSystemInterface(&system);
+	REQUIRE(Rml::Initialise());
+
+	auto render = [](const String& name, ShadowRenderer& renderer) {
+		Context* context = CreateContext(name, {200, 200}, &renderer);
+		REQUIRE(context);
+		ElementDocument* document = context->LoadDocumentFromMemory(R"(<rml><head><style>
+			div { display: block; width: 40px; height: 20px; background-color: #f00; box-shadow: blue 2px 2px, green 4px 4px; }
+		</style></head><body><div/><div/></body></rml>)");
+		REQUIRE(document);
+		document->Show();
+		context->Update();
+		context->Render();
+	};
+
+	render("first", first);
+	const size_t draws = first.GetCounters().render_geometry;
+	CHECK(draws >= 2);
+	CHECK(first.textures == 1);
+	render("second", second);
+	CHECK(first.GetCounters().render_geometry == draws);
+	CHECK(second.GetCounters().render_geometry == draws);
+	CHECK(second.textures == 1);
+	Rml::Shutdown();
+	CHECK(first.GetCounters().release_texture == 1);
+	CHECK(second.GetCounters().release_texture == 1);
+}
 
 TEST_CASE("box_shadow")
 {

@@ -34,9 +34,11 @@ void BoxShadowCache::Shutdown()
 	shadow_cache_data.Shutdown();
 }
 
-static SharedPtr<BoxShadowRenderable> GetOrCreateBoxShadow(RenderManager& render_manager, const BoxShadowGeometryInfo& info)
+static SharedPtr<BoxShadowRenderable> GetOrCreateBoxShadow(RenderManager& render_manager, BoxShadowGeometryInfo&& info)
 {
 	RMLUI_ZoneScoped;
+	// The compiled geometry and callback texture belong to a specific render manager.
+	info.render_manager = &render_manager;
 	auto it_handle = shadow_cache_data->handles.find(info);
 	if (it_handle != shadow_cache_data->handles.end())
 	{
@@ -45,7 +47,7 @@ static SharedPtr<BoxShadowRenderable> GetOrCreateBoxShadow(RenderManager& render
 		return result;
 	}
 
-	const auto iterator_inserted = shadow_cache_data->handles.emplace(info, WeakPtr<BoxShadowRenderable>());
+	const auto iterator_inserted = shadow_cache_data->handles.emplace(std::move(info), WeakPtr<BoxShadowRenderable>());
 	RMLUI_ASSERTMSG(iterator_inserted.second, "Could not insert entry into the Box Shadow cache handle map, duplicate key.");
 	const BoxShadowGeometryInfo& inserted_key = iterator_inserted.first->first;
 	WeakPtr<BoxShadowRenderable>& inserted_weak_data_pointer = iterator_inserted.first->second;
@@ -54,8 +56,9 @@ static SharedPtr<BoxShadowRenderable> GetOrCreateBoxShadow(RenderManager& render
 	GeometryBoxShadow::GenerateTexture(shadow_handle->texture, shadow_handle->background_border_geometry, render_manager, inserted_key);
 
 	Mesh mesh;
-	const byte alpha = byte(info.opacity * 255.f);
-	MeshUtilities::GenerateQuad(mesh, -info.element_offset_in_texture, Vector2f(info.texture_dimensions), ColourbPremultiplied(alpha, alpha));
+	const byte alpha = byte(inserted_key.opacity * 255.f);
+	MeshUtilities::GenerateQuad(mesh, -inserted_key.element_offset_in_texture, Vector2f(inserted_key.texture_dimensions),
+		ColourbPremultiplied(alpha, alpha));
 	shadow_handle->geometry = render_manager.MakeGeometry(std::move(mesh));
 
 	inserted_weak_data_pointer = shadow_handle;
@@ -64,9 +67,7 @@ static SharedPtr<BoxShadowRenderable> GetOrCreateBoxShadow(RenderManager& render
 
 static void ReleaseHandle(BoxShadowRenderable* handle)
 {
-	// There are no longer any users of the cache entry uniquely identified by the handle address. Start from the
-	// tip (i.e. per-color data) and remove that entry from its parent. Move up the cache ancestry and erase any
-	// entries that no longer have any children.
+	// The last owner has released this shadow. Its cache key lives in the map until we erase the entry.
 	auto& handles = shadow_cache_data->handles;
 	const BoxShadowGeometryInfo& key = handle->cache_key;
 
@@ -90,8 +91,8 @@ SharedPtr<BoxShadowRenderable> BoxShadowCache::GetHandle(Element* element, const
 		computed.border_left_color().ToPremultiplied(),
 	};
 	const CornerSizes border_radius = computed.border_radius();
-	BoxShadowGeometryInfo geom_info = GeometryBoxShadow::Resolve(element, border_radius, background_color, border_colors, computed.opacity());
-	return GetOrCreateBoxShadow(*render_manager, geom_info);
+	return GetOrCreateBoxShadow(*render_manager,
+		GeometryBoxShadow::Resolve(element, border_radius, background_color, border_colors, computed.opacity()));
 }
 
 } // namespace Rml

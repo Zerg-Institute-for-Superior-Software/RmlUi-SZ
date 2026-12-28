@@ -20,6 +20,7 @@ BoxShadowGeometryInfo GeometryBoxShadow::Resolve(Element* element, const CornerS
 	// Find the box-shadow texture dimension and offset required to cover all box-shadows and element boxes combined.
 	Vector2f element_offset_in_texture;
 	Vector2i texture_dimensions;
+	BoxShadowGeometryInfo geometry_info;
 
 	const Property* p_box_shadow = element->GetStyle()->GetLocalPropertyWithResolvedVariables(PropertyId::BoxShadow);
 	RMLUI_ASSERT(p_box_shadow->value.GetType() == Variant::BOXSHADOWLIST);
@@ -53,9 +54,14 @@ BoxShadowGeometryInfo GeometryBoxShadow::Resolve(Element* element, const CornerS
 		Rectanglef texture_region;
 
 		// Extend the render-texture further to cover all the element's boxes.
-		for (int i = 0; i < element->GetNumBoxes(); i++)
+		const int num_boxes = element->GetNumBoxes();
+		geometry_info.padding_render_boxes.reserve(num_boxes);
+		geometry_info.border_render_boxes.reserve(num_boxes);
+		for (int i = 0; i < num_boxes; i++)
 		{
-			const RenderBox box = element->GetRenderBox(BoxArea::Border, i);
+			geometry_info.padding_render_boxes.push_back(element->GetRenderBox(BoxArea::Padding, i));
+			geometry_info.border_render_boxes.push_back(element->GetRenderBox(BoxArea::Border, i));
+			const RenderBox& box = geometry_info.border_render_boxes.back();
 			texture_region = texture_region.Join(Rectanglef::FromPositionSize(box.GetBorderOffset(), box.GetFillSize()));
 		}
 
@@ -66,26 +72,11 @@ BoxShadowGeometryInfo GeometryBoxShadow::Resolve(Element* element, const CornerS
 		texture_dimensions = Vector2i(texture_region.Size());
 	}
 
-	// Since we can reuse textures across multiple box shadows with the same properties,
-	// we need to copy the element's box shadow list and the background and border geometry.
-	RenderBoxList padding_render_boxes{};
-	RenderBoxList border_render_boxes{};
-
-	for (int i = 0; i < element->GetNumBoxes(); i++)
-	{
-		padding_render_boxes.push_back(element->GetRenderBox(BoxArea::Padding, i));
-		border_render_boxes.push_back(element->GetRenderBox(BoxArea::Border, i));
-	}
-
-	// Finally, create cache information
-	BoxShadowGeometryInfo geometry_info;
 	geometry_info.background_color = background_color;
 	geometry_info.border_colors = border_colors;
 	geometry_info.border_radius = border_radius;
 	geometry_info.texture_dimensions = texture_dimensions;
 	geometry_info.element_offset_in_texture = element_offset_in_texture;
-	geometry_info.padding_render_boxes = std::move(padding_render_boxes);
-	geometry_info.border_render_boxes = std::move(border_render_boxes);
 	geometry_info.shadow_list = std::move(shadow_list);
 	geometry_info.opacity = opacity;
 	return geometry_info;
@@ -157,6 +148,11 @@ void GeometryBoxShadow::GenerateTexture(CallbackTexture& out_shadow_texture, Geo
 		render_manager.PushLayer();
 		out_background_border_geometry.Render(info.element_offset_in_texture);
 
+		// Every outer shadow clips against the same border, independent of its offset and spread.
+		Geometry geometry_padding_border;
+		if (mesh_padding_border)
+			geometry_padding_border = render_manager.MakeGeometry(std::move(mesh_padding_border));
+
 		for (int shadow_index = (int)info.shadow_list.size() - 1; shadow_index >= 0; shadow_index--)
 		{
 			const BoxShadow& shadow = info.shadow_list[shadow_index];
@@ -212,17 +208,16 @@ void GeometryBoxShadow::GenerateTexture(CallbackTexture& out_shadow_texture, Geo
 				for (Rml::Vertex& vertex : mesh_padding.vertices)
 					vertex.colour = shadow.color;
 
-				// @performance: Don't need to copy the mesh if this is the last use of it.
-				Geometry geometry_padding = render_manager.MakeGeometry(Mesh(mesh_padding));
+				Geometry geometry_padding = render_manager.MakeGeometry(std::move(mesh_padding));
 				geometry_padding.Render(info.element_offset_in_texture);
 
 				render_manager.SetClipMask(ClipMaskOperation::Set, &geometry_padding, info.element_offset_in_texture);
+				mesh_padding = geometry_padding.Release();
 			}
 			else
 			{
-				if (mesh_padding_border)
+				if (geometry_padding_border)
 				{
-					Geometry geometry_padding_border = render_manager.MakeGeometry(Mesh(mesh_padding_border));
 					render_manager.SetClipMask(ClipMaskOperation::SetInverse, &geometry_padding_border, info.element_offset_in_texture);
 				}
 				else

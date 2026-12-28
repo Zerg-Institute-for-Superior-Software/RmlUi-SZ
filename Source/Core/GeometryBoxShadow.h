@@ -5,8 +5,10 @@
 #include "../../Include/RmlUi/Core/Types.h"
 
 namespace Rml {
+class RenderManager;
 using RenderBoxList = Vector<RenderBox>;
 struct BoxShadowGeometryInfo {
+	RenderManager* render_manager = nullptr;
 	ColourbPremultiplied background_color;
 	Array<ColourbPremultiplied, 4> border_colors;
 	CornerSizes border_radius;
@@ -19,10 +21,10 @@ struct BoxShadowGeometryInfo {
 };
 inline bool operator==(const BoxShadowGeometryInfo& a, const BoxShadowGeometryInfo& b)
 {
-	return a.background_color == b.background_color && a.border_colors == b.border_colors && a.border_radius == b.border_radius &&
-		a.texture_dimensions == b.texture_dimensions && a.element_offset_in_texture == b.element_offset_in_texture &&
-		a.padding_render_boxes == b.padding_render_boxes && a.border_render_boxes == b.border_render_boxes && a.shadow_list == b.shadow_list &&
-		a.opacity == b.opacity;
+	return a.render_manager == b.render_manager && a.background_color == b.background_color && a.border_colors == b.border_colors &&
+		a.border_radius == b.border_radius && a.texture_dimensions == b.texture_dimensions &&
+		a.element_offset_in_texture == b.element_offset_in_texture && a.padding_render_boxes == b.padding_render_boxes &&
+		a.border_render_boxes == b.border_render_boxes && a.shadow_list == b.shadow_list && a.opacity == b.opacity;
 }
 inline bool operator!=(const BoxShadowGeometryInfo& a, const BoxShadowGeometryInfo& b)
 {
@@ -31,7 +33,6 @@ inline bool operator!=(const BoxShadowGeometryInfo& a, const BoxShadowGeometryIn
 
 class Geometry;
 class CallbackTexture;
-class RenderManager;
 
 class GeometryBoxShadow {
 public:

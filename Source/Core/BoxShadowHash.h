@@ -8,6 +8,7 @@
 #include "../../Include/RmlUi/Core/Utilities.h"
 #include "BoxShadowCache.h"
 #include "GeometryBoxShadow.h"
+#include <cstring>
 
 namespace std {
 
@@ -43,13 +44,22 @@ struct hash<::Rml::Vector2f> {
 };
 template <>
 struct hash<::Rml::Colourb> {
-	size_t operator()(const ::Rml::Colourb& v) const noexcept { return static_cast<size_t>(hash<uint32_t>{}(reinterpret_cast<const uint32_t&>(v))); }
+	size_t operator()(const ::Rml::Colourb& v) const noexcept
+	{
+		uint32_t pixel;
+		static_assert(sizeof(pixel) == sizeof(v));
+		std::memcpy(&pixel, &v, sizeof(pixel));
+		return hash<uint32_t>{}(pixel);
+	}
 };
 template <>
 struct hash<::Rml::ColourbPremultiplied> {
 	size_t operator()(const ::Rml::ColourbPremultiplied& v) const noexcept
 	{
-		return static_cast<size_t>(hash<uint32_t>{}(reinterpret_cast<const uint32_t&>(v)));
+		uint32_t pixel;
+		static_assert(sizeof(pixel) == sizeof(v));
+		std::memcpy(&pixel, &v, sizeof(pixel));
+		return hash<uint32_t>{}(pixel);
 	}
 };
 
@@ -109,6 +119,7 @@ struct hash<::Rml::BoxShadowGeometryInfo> {
 		using namespace ::Rml::Utilities;
 		size_t seed = size_t(849128392);
 
+		HashCombine(seed, in.render_manager);
 		HashCombine(seed, in.background_color);
 		for (const auto& v : in.border_colors)
 		{
