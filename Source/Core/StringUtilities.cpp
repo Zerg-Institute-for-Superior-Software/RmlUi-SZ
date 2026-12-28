@@ -140,7 +140,24 @@ String StringUtilities::ToUpper(String string)
 RMLUICORE_API String StringUtilities::EncodeRml(const String& string)
 {
 	String result;
-	result.reserve(string.size());
+	// Each input byte expands to at most six bytes. For very large inputs let append handle capacity checks.
+	size_t length = string.size();
+	if (length <= result.max_size() / 6)
+	{
+		for (char c : string)
+		{
+			switch (c)
+			{
+			case '<':
+			case '>': length += 3; break;
+			case '&': length += 4; break;
+			case '"': length += 5; break;
+			}
+		}
+		if (length == string.size())
+			return string;
+	}
+	result.reserve(length);
 	AppendEncodedRml(result, string);
 	return result;
 }
@@ -168,34 +185,39 @@ void StringUtilities::AppendEncodedRml(String& output, const String& input)
 
 String StringUtilities::DecodeRml(const String& s)
 {
-	String result;
-	result.reserve(s.size());
+	// Every decoded entity fits in the bytes it replaces. Write into a single copy, preserving the plain prefix.
+	const size_t first = s.find('&');
+	if (first == String::npos)
+		return s;
+
+	String result = s;
 	const size_t size = s.size();
-	for (size_t i = 0; i < size;)
+	size_t written = first;
+	for (size_t i = first; i < size;)
 	{
 		if (s[i] == '&')
 		{
 			if (i + 3 < size && s[i + 1] == 'l' && s[i + 2] == 't' && s[i + 3] == ';')
 			{
-				result += "<";
+				result[written++] = '<';
 				i += 4;
 				continue;
 			}
 			else if (i + 3 < size && s[i + 1] == 'g' && s[i + 2] == 't' && s[i + 3] == ';')
 			{
-				result += ">";
+				result[written++] = '>';
 				i += 4;
 				continue;
 			}
 			else if (i + 4 < size && s[i + 1] == 'a' && s[i + 2] == 'm' && s[i + 3] == 'p' && s[i + 4] == ';')
 			{
-				result += "&";
+				result[written++] = '&';
 				i += 5;
 				continue;
 			}
 			else if (i + 5 < size && s[i + 1] == 'q' && s[i + 2] == 'u' && s[i + 3] == 'o' && s[i + 4] == 't' && s[i + 5] == ';')
 			{
-				result += "\"";
+				result[written++] = '"';
 				i += 6;
 				continue;
 			}
@@ -221,15 +243,17 @@ String StringUtilities::DecodeRml(const String& s)
 				// Preserve malformed references, NUL and invalid Unicode scalars verbatim.
 				if (pos < size && s[pos] == ';' && code_point != 0 && code_point <= 0x10FFFF && (code_point < 0xD800 || code_point > 0xDFFF))
 				{
-					result += ToUTF8(static_cast<Character>(code_point));
+					for (char byte_value : ToUTF8(static_cast<Character>(code_point)))
+						result[written++] = byte_value;
 					i = pos + 1;
 					continue;
 				}
 			}
 		}
-		result += s[i];
+		result[written++] = s[i];
 		i += 1;
 	}
+	result.resize(written);
 	return result;
 }
 
@@ -271,7 +295,7 @@ void StringUtilities::ExpandString(StringList& string_list, const String& string
 
 	while (*ptr)
 	{
-		// Switch into quote mode if the last char was a delimeter ( excluding whitespace )
+		// Switch into quote mode after a delimiter (excluding whitespace)
 		// and we're not already in quote mode
 		if (last_char_delimiter && !quote && (*ptr == '"' || *ptr == '\''))
 		{
@@ -297,8 +321,19 @@ void StringUtilities::ExpandString(StringList& string_list, const String& string
 		{
 			if (!start_ptr)
 				start_ptr = ptr;
-			end_ptr = ptr;
 			last_char_delimiter = false;
+			if (!quote)
+			{
+				// Quotes are only special at the start of a field. Scan a plain run and trim its trailing whitespace once.
+				do
+					++ptr;
+				while (*ptr && *ptr != delimiter);
+				end_ptr = ptr - 1;
+				while (IsWhitespace(*end_ptr))
+					--end_ptr;
+				continue;
+			}
+			end_ptr = ptr;
 		}
 
 		ptr++;
@@ -550,7 +585,23 @@ String StringUtilities::ToUTF8(const Character* characters, int num_characters)
 
 size_t StringUtilities::LengthUTF8(StringView string_view)
 {
-	return std::count_if(string_view.begin(), string_view.end(), [](uint8_t c) { return (c & 0xC0) != 0x80; });
+	// Count bytes other than 10xxxxxx, including on malformed input. Each byte contributes zero or one.
+	const char* ptr = string_view.begin();
+	size_t remaining = string_view.size();
+	size_t length = remaining;
+	while (remaining >= sizeof(uint64_t))
+	{
+		uint64_t word;
+		memcpy(&word, ptr, sizeof(word));
+		const uint64_t continuations = (word & ~(word << 1) & 0x8080808080808080ull) >> 7;
+		// Sum the eight byte counts into the high byte. The sum is at most eight, so there is no carry.
+		length -= size_t((continuations * 0x0101010101010101ull) >> 56);
+		ptr += sizeof(word);
+		remaining -= sizeof(word);
+	}
+	for (; ptr != string_view.end(); ++ptr)
+		length -= ((*ptr & 0xc0) == 0x80);
+	return length;
 }
 
 int StringUtilities::ConvertCharacterOffsetToByteOffset(StringView string, int character_offset)

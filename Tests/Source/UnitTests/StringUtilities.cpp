@@ -170,6 +170,43 @@ TEST_CASE("FormatString")
 	}
 }
 
+TEST_CASE("StringUtilities::LengthUTF8 unaligned ranges")
+{
+	String bytes;
+	for (int i = 0; i < 256; ++i)
+		bytes += static_cast<char>(i);
+	for (size_t offset = 0; offset < 8; ++offset)
+	{
+		size_t count = 0;
+		for (size_t length = 0; length <= bytes.size() - offset; ++length)
+		{
+			if (length > 0 && (bytes[offset + length - 1] & 0xc0) != 0x80)
+				++count;
+			CHECK(StringUtilities::LengthUTF8(StringView(bytes, offset, length)) == count);
+		}
+	}
+}
+
+TEST_CASE("StringUtilities::ExpandString plain and quoted fields")
+{
+	StringList fields = {"prefix"};
+	StringUtilities::ExpandString(fields, "   alpha  , ' two, three ',,plain \"word\" ,\t,tail ,  ", ',');
+	const StringList expected = {"prefix", "alpha", " two, three ", "", "plain \"word\"", "", "tail"};
+	CHECK(fields == expected);
+	fields.clear();
+	StringUtilities::ExpandString(fields, " ,,,\t,\xC3\xA9 ,,end ", ',', true);
+	CHECK(fields == StringList({"\xC3\xA9", "end"}));
+}
+
+TEST_CASE("StringUtilities::Rml round trip with embedded NUL")
+{
+	const String plain = "A\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";
+	CHECK(StringUtilities::LengthUTF8(plain) == 4);
+	const String text = plain + '\0' + "<>&\" &lt; &#123; \t" + plain;
+	CHECK(StringUtilities::DecodeRml(StringUtilities::EncodeRml(text)) == text);
+	CHECK(StringUtilities::DecodeRml(plain) == plain);
+}
+
 TEST_CASE("StringUtilities::JoinString appends to existing output")
 {
 	String output = "prefix/";
