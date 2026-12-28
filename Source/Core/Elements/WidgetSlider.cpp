@@ -10,8 +10,8 @@
 
 namespace Rml {
 
-static const float DEFAULT_REPEAT_DELAY = 0.5f;
-static const float DEFAULT_REPEAT_PERIOD = 0.1f;
+static constexpr double DEFAULT_REPEAT_DELAY = 0.5;
+static constexpr double DEFAULT_REPEAT_PERIOD = 0.1;
 
 WidgetSlider::WidgetSlider(ElementFormControl* _parent)
 {
@@ -27,10 +27,6 @@ WidgetSlider::WidgetSlider(ElementFormControl* _parent)
 
 	bar_position = 0;
 	bar_drag_anchor = 0;
-
-	arrow_timers[0] = -1;
-	arrow_timers[1] = -1;
-	last_update_time = 0;
 
 	value = 0;
 	min_value = 0;
@@ -105,27 +101,47 @@ bool WidgetSlider::Initialise()
 
 void WidgetSlider::Update()
 {
-	if (!std::any_of(std::begin(arrow_timers), std::end(arrow_timers), [](float timer) { return timer > 0; }))
+	if (pressed_arrow < 0)
 		return;
 
 	const double current_time = Clock::GetElapsedTime();
-	const float delta_time = float(current_time - last_update_time);
-	last_update_time = current_time;
-
-	for (int i = 0; i < 2; i++)
+	if (current_time >= next_repeat_time)
 	{
-		if (arrow_timers[i] > 0)
-		{
-			arrow_timers[i] -= delta_time;
-			while (arrow_timers[i] <= 0)
-			{
-				arrow_timers[i] += DEFAULT_REPEAT_PERIOD;
-				SetBarPosition(i == 0 ? OnLineDecrement() : OnLineIncrement());
-			}
+		// Keep the normal cadence, but don't replay missed presses after a pause.
+		next_repeat_time += DEFAULT_REPEAT_PERIOD;
+		if (next_repeat_time <= current_time)
+			next_repeat_time = current_time + DEFAULT_REPEAT_PERIOD;
+		const auto observer = GetObserverPtr();
+		StepLine(pressed_arrow == 1);
+		if (!observer)
+			return;
+	}
 
-			if (Context* ctx = parent->GetContext())
-				ctx->RequestNextUpdate(arrow_timers[i]);
-		}
+	// A change listener may have disabled the slider.
+	if (pressed_arrow >= 0)
+	{
+		if (Context* ctx = parent->GetContext())
+			ctx->RequestNextUpdate(next_repeat_time - current_time);
+	}
+}
+
+void WidgetSlider::OnDisabledChange()
+{
+	if (!bar)
+		return;
+
+	const bool disabled = parent->IsDisabled();
+	for (Element* part : {bar, track, progress, arrows[0], arrows[1]})
+	{
+		part->SetPseudoClass("disabled", disabled);
+		if (disabled)
+			part->SetPseudoClass("active", false);
+	}
+	if (disabled)
+	{
+		pressed_arrow = -1;
+		dragging = false;
+		bar->SetPseudoClass("focus", false);
 	}
 }
 
@@ -172,7 +188,7 @@ void WidgetSlider::SetValue(float target_value)
 	float new_value = min_value + Math::Round(num_steps) * step;
 
 	if (new_value != value)
-		SetBarPosition(SetValueInternal(new_value));
+		SetValueInternal(new_value);
 }
 
 float WidgetSlider::GetValue() const
@@ -185,7 +201,7 @@ void WidgetSlider::SetMinValue(float _min_value)
 	if (_min_value != min_value)
 	{
 		min_value = _min_value;
-		SetBarPosition(SetValueInternal(value, false));
+		SetValueInternal(value, false);
 	}
 }
 
@@ -194,7 +210,7 @@ void WidgetSlider::SetMaxValue(float _max_value)
 	if (_max_value != max_value)
 	{
 		max_value = _max_value;
-		SetBarPosition(SetValueInternal(value, false));
+		SetValueInternal(value, false);
 	}
 }
 
@@ -233,11 +249,11 @@ void WidgetSlider::SetRangeParameters(bool has_min, float new_min, bool has_max,
 		const float num_steps = (target_value - min_value) / step;
 		const float new_value = min_value + Math::Round(num_steps) * step;
 		if (new_value != old_value || range_changed)
-			SetBarPosition(SetValueInternal(new_value, new_value != old_value));
+			SetValueInternal(new_value, new_value != old_value);
 	}
 	else if (range_changed)
 	{
-		SetBarPosition(SetValueInternal(value, false));
+		SetValueInternal(value, false);
 	}
 }
 
@@ -328,16 +344,6 @@ void WidgetSlider::FormatElements(const Vector2f containing_block, float slider_
 
 	FormatBar();
 	FormatProgress();
-
-	if (parent->IsDisabled())
-	{
-		// Propagate disabled state to child elements
-		bar->SetPseudoClass("disabled", true);
-		track->SetPseudoClass("disabled", true);
-		progress->SetPseudoClass("disabled", true);
-		arrows[0]->SetPseudoClass("disabled", true);
-		arrows[1]->SetPseudoClass("disabled", true);
-	}
 }
 
 void WidgetSlider::FormatBar()
@@ -379,11 +385,11 @@ void WidgetSlider::FormatProgress()
 	progress_box.SetContent(progress_box_content);
 	progress->SetBox(progress_box);
 
-        Vector2f offset = track->GetRelativeOffset();
-        offset.x += progress->GetBox().GetEdge(BoxArea::Margin, BoxEdge::Left);
-        offset.y += progress->GetBox().GetEdge(BoxArea::Margin, BoxEdge::Top);
+	Vector2f offset = track->GetRelativeOffset();
+	offset.x += progress->GetBox().GetEdge(BoxArea::Margin, BoxEdge::Left);
+	offset.y += progress->GetBox().GetEdge(BoxArea::Margin, BoxEdge::Top);
 
-        progress->SetOffset(offset, parent);
+	progress->SetOffset(offset, parent);
 
 	ResizeProgress();
 }
@@ -422,19 +428,13 @@ void WidgetSlider::ProcessEvent(Event& event)
 			}
 
 			float new_bar_position = AbsolutePositionToBarPosition(mouse_position - bar_halfsize);
-			SetBarPosition(OnBarChange(new_bar_position));
+			OnBarChange(new_bar_position);
 		}
-		else if (event.GetTargetElement() == arrows[0])
+		else if (event.GetTargetElement() == arrows[0] || event.GetTargetElement() == arrows[1])
 		{
-			arrow_timers[0] = DEFAULT_REPEAT_DELAY;
-			last_update_time = Clock::GetElapsedTime();
-			SetBarPosition(OnLineDecrement());
-		}
-		else if (event.GetTargetElement() == arrows[1])
-		{
-			arrow_timers[1] = DEFAULT_REPEAT_DELAY;
-			last_update_time = Clock::GetElapsedTime();
-			SetBarPosition(OnLineIncrement());
+			pressed_arrow = (event.GetTargetElement() == arrows[0] ? 0 : 1);
+			next_repeat_time = Clock::GetElapsedTime() + DEFAULT_REPEAT_DELAY;
+			StepLine(pressed_arrow == 1);
 		}
 	}
 	break;
@@ -442,10 +442,8 @@ void WidgetSlider::ProcessEvent(Event& event)
 	case EventId::Mouseup:
 	case EventId::Mouseout:
 	{
-		if (event.GetTargetElement() == arrows[0])
-			arrow_timers[0] = -1;
-		else if (event.GetTargetElement() == arrows[1])
-			arrow_timers[1] = -1;
+		if (pressed_arrow >= 0 && event.GetTargetElement() == arrows[pressed_arrow])
+			pressed_arrow = -1;
 	}
 	break;
 
@@ -453,6 +451,7 @@ void WidgetSlider::ProcessEvent(Event& event)
 	{
 		if (event.GetTargetElement() == bar || event.GetTargetElement() == track || event.GetTargetElement() == progress)
 		{
+			dragging = true;
 			bar->SetPseudoClass("active", true);
 
 			if (orientation == HORIZONTAL)
@@ -464,12 +463,12 @@ void WidgetSlider::ProcessEvent(Event& event)
 	break;
 	case EventId::Drag:
 	{
-		if (event.GetTargetElement() == bar || event.GetTargetElement() == track || event.GetTargetElement() == progress)
+		if (dragging && (event.GetTargetElement() == bar || event.GetTargetElement() == track || event.GetTargetElement() == progress))
 		{
 			float new_bar_offset = event.GetParameter<float>((orientation == HORIZONTAL ? "mouse_x" : "mouse_y"), 0) - bar_drag_anchor;
 			float new_bar_position = AbsolutePositionToBarPosition(new_bar_offset);
 
-			SetBarPosition(OnBarChange(new_bar_position));
+			OnBarChange(new_bar_position);
 		}
 	}
 	break;
@@ -477,6 +476,7 @@ void WidgetSlider::ProcessEvent(Event& event)
 	{
 		if (event.GetTargetElement() == bar || event.GetTargetElement() == track || event.GetTargetElement() == progress)
 		{
+			dragging = false;
 			bar->SetPseudoClass("active", false);
 		}
 	}
@@ -493,8 +493,8 @@ void WidgetSlider::ProcessEvent(Event& event)
 
 		if (increment || decrement)
 		{
-			SetBarPosition(decrement ? OnLineDecrement() : OnLineIncrement());
 			event.StopPropagation();
+			StepLine(increment);
 		}
 	}
 	break;
@@ -516,22 +516,17 @@ void WidgetSlider::ProcessEvent(Event& event)
 	}
 }
 
-float WidgetSlider::OnBarChange(float bar_position)
+void WidgetSlider::OnBarChange(float bar_position)
 {
 	float new_value = min_value + bar_position * (max_value - min_value);
 	int num_steps = Math::RoundToInteger((new_value - value) / step);
 
-	return SetValueInternal(value + num_steps * step);
+	SetValueInternal(value + num_steps * step);
 }
 
-float WidgetSlider::OnLineIncrement()
+void WidgetSlider::StepLine(bool increment)
 {
-	return SetValueInternal(value + step);
-}
-
-float WidgetSlider::OnLineDecrement()
-{
-	return SetValueInternal(value - step);
+	SetValueInternal(increment ? value + step : value - step);
 }
 
 float WidgetSlider::AbsolutePositionToBarPosition(float absolute_position) const
@@ -606,9 +601,12 @@ void WidgetSlider::ResizeProgress()
 	Box progress_box = progress->GetBox();
 	Vector2f new_size = progress_box.GetSize();
 
-	if (orientation == VERTICAL) {
+	if (orientation == VERTICAL)
+	{
 		new_size.y = bar->GetOffsetTop();
-	} else {
+	}
+	else
+	{
 		new_size.x = bar->GetOffsetLeft();
 	}
 
@@ -616,7 +614,7 @@ void WidgetSlider::ResizeProgress()
 	progress->SetBox(progress_box);
 }
 
-float WidgetSlider::SetValueInternal(float new_value, bool force_submit_change_event)
+void WidgetSlider::SetValueInternal(float new_value, bool force_submit_change_event)
 {
 	if (min_value < max_value)
 	{
@@ -629,22 +627,26 @@ float WidgetSlider::SetValueInternal(float new_value, bool force_submit_change_e
 	else
 	{
 		value = min_value;
-		return 0;
+		SetBarPosition(0);
+		return;
 	}
 
+	SetBarPosition((value - min_value) / (max_value - min_value));
 	const bool value_changed = (value != GetParent()->GetAttribute("value", 0.0f));
 
 	if (force_submit_change_event || value_changed)
 	{
 		Dictionary parameters;
 		parameters["value"] = value;
+		// A listener can replace the input type, destroying this widget while the parent remains alive.
+		const auto observer = GetObserverPtr();
 		GetParent()->DispatchEvent(EventId::Change, parameters);
+		if (!observer)
+			return;
 	}
 
 	if (value_changed)
 		GetParent()->SetAttribute("value", value);
-
-	return (value - min_value) / (max_value - min_value);
 }
 
 } // namespace Rml

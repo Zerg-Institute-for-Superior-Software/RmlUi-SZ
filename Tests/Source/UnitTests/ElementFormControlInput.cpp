@@ -1,9 +1,11 @@
+#include "../Common/TestsInterface.h"
 #include "../Common/TestsShell.h"
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/EventListener.h>
 #include <doctest.h>
 
 using namespace Rml;
@@ -259,5 +261,135 @@ TEST_CASE("form.input.range.dynamic_min_max_data_value")
 
 	document->Close();
 	context->RemoveDataModel("range_model");
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("form.input.range.interaction_lifetime")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+	auto* clock = TestsShell::GetTestsSystemInterface();
+	clock->SetManualTime(0);
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(
+		<rml><head><link type="text/rcss" href="/assets/rml.rcss"/>
+		<style>input { font-family: LatoLatin; width: 200px; height: 16px; } sliderbar { width: 10px; }</style></head>
+		<body><input id="range" type="range" value="10" disabled/></body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	context->Update();
+
+	auto* range = rmlui_dynamic_cast<ElementFormControlInput*>(document->GetElementById("range"));
+	REQUIRE(range);
+	auto find_child = [](Element* parent, const String& tag) -> Element* {
+		for (int i = 0; i < parent->GetNumChildren(true); ++i)
+		{
+			if (parent->GetChild(i)->GetTagName() == tag)
+				return parent->GetChild(i);
+		}
+		return nullptr;
+	};
+	Element* bar = find_child(range, "sliderbar");
+	Element* track = find_child(range, "slidertrack");
+	Element* increment = find_child(range, "sliderarrowinc");
+	Element* decrement = find_child(range, "sliderarrowdec");
+	REQUIRE(track);
+	Element* progress = find_child(track, "sliderprogress");
+	for (Element* part : {bar, track, progress, increment, decrement})
+	{
+		REQUIRE(part);
+		CHECK(part->IsPseudoClassSet("disabled"));
+	}
+	range->SetDisabled(false);
+	for (Element* part : {bar, track, progress, increment, decrement})
+		CHECK_FALSE(part->IsPseudoClassSet("disabled"));
+	context->Update();
+
+	Dictionary mouse;
+	mouse["button"] = 0;
+	SUBCASE("Disabling cancels a drag and clears thumb focus")
+	{
+		REQUIRE(range->Focus());
+		bar->DispatchEvent(EventId::Dragstart, {});
+		CHECK(bar->IsPseudoClassSet("active"));
+		CHECK(bar->IsPseudoClassSet("focus"));
+		range->SetDisabled(true);
+		CHECK_FALSE(bar->IsPseudoClassSet("active"));
+		CHECK_FALSE(bar->IsPseudoClassSet("focus"));
+		for (Element* part : {bar, track, progress, increment, decrement})
+			CHECK(part->IsPseudoClassSet("disabled"));
+		range->SetDisabled(false);
+		mouse["mouse_x"] = 250;
+		bar->DispatchEvent(EventId::Drag, mouse);
+		CHECK(range->GetAttribute("value", 0) == 10);
+		bar->DispatchEvent(EventId::Dragstart, {});
+		bar->DispatchEvent(EventId::Drag, mouse);
+		CHECK(range->GetAttribute("value", 0) == 100);
+		bar->DispatchEvent(EventId::Dragend, mouse);
+	}
+
+	SUBCASE("Releasing an arrow while disabled does not resume the old press")
+	{
+		increment->DispatchEvent(EventId::Mousedown, mouse);
+		CHECK(range->GetAttribute("value", 0) == 11);
+		range->SetDisabled(true);
+		increment->DispatchEvent(EventId::Mouseup, mouse);
+		clock->SetManualTime(1.0);
+		context->Update();
+		CHECK(range->GetAttribute("value", 0) == 11);
+		range->SetDisabled(false);
+		clock->SetManualTime(2.0);
+		context->Update();
+		CHECK(range->GetAttribute("value", 0) == 11);
+
+		decrement->DispatchEvent(EventId::Mousedown, mouse);
+		clock->SetManualTime(2.51);
+		context->Update();
+		CHECK(range->GetAttribute("value", 0) == 9);
+		decrement->DispatchEvent(EventId::Mouseup, mouse);
+		clock->SetManualTime(3.0);
+		context->Update();
+		CHECK(range->GetAttribute("value", 0) == 9);
+	}
+
+	SUBCASE("A change callback can disable a repeating arrow after a delayed update")
+	{
+		struct DisableOnChange : EventListener {
+			void ProcessEvent(Event& event) override { event.GetCurrentElement()->SetAttribute("disabled", ""); }
+		} listener;
+		increment->DispatchEvent(EventId::Mousedown, mouse);
+		range->AddEventListener(EventId::Change, &listener);
+		clock->SetManualTime(2.0);
+		context->Update();
+		REQUIRE(range->IsDisabled());
+		CHECK(range->GetAttribute("value", 0) == 12);
+		range->RemoveEventListener(EventId::Change, &listener);
+		clock->SetManualTime(3.0);
+		context->Update();
+		CHECK(range->GetAttribute("value", 0) == 12);
+	}
+
+	SUBCASE("A repeated step can replace the range with a text input")
+	{
+		struct ReplaceOnChange : EventListener {
+			void ProcessEvent(Event& event) override
+			{
+				Element* input = event.GetCurrentElement();
+				input->SetAttribute("type", "text");
+				input->SetAttribute("value", "edited");
+			}
+		} listener;
+		increment->DispatchEvent(EventId::Mousedown, mouse);
+		range->AddEventListener(EventId::Change, &listener);
+		clock->SetManualTime(0.51);
+		context->Update();
+		range->RemoveEventListener(EventId::Change, &listener);
+		CHECK(range->GetAttribute("type", String()) == "text");
+		CHECK(range->GetValue() == "edited");
+		clock->SetManualTime(1.0);
+		context->Update();
+		CHECK(range->GetValue() == "edited");
+	}
+
+	document->Close();
 	TestsShell::ShutdownShell();
 }

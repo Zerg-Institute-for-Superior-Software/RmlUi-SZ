@@ -35,6 +35,9 @@ bool InputTypeRange::OnAttributeChange(const ElementAttributes& changed_attribut
 {
 	bool dirty_layout = false;
 
+	if (changed_attributes.find("disabled") != changed_attributes.end() || changed_attributes.find("type") != changed_attributes.end())
+		widget->OnDisabledChange();
+
 	auto it_orientation = changed_attributes.find("orientation");
 	if (it_orientation != changed_attributes.end())
 	{
@@ -55,8 +58,8 @@ bool InputTypeRange::OnAttributeChange(const ElementAttributes& changed_attribut
 
 	if (has_step || has_min || has_max || has_value)
 	{
-		widget->SetRangeParameters(has_min, has_min ? it_min->second.Get(0.0f) : 0.0f, has_max, has_max ? it_max->second.Get(100.f) : 100.f,
-			has_step, has_step ? it_step->second.Get(1.0f) : 1.0f, has_value, has_value ? it_value->second.Get(0.0f) : 0.0f);
+		widget->SetRangeParameters(has_min, has_min ? it_min->second.Get(0.0f) : 0.0f, has_max, has_max ? it_max->second.Get(100.f) : 100.f, has_step,
+			has_step ? it_step->second.Get(1.0f) : 1.0f, has_value, has_value ? it_value->second.Get(0.0f) : 0.0f);
 	}
 
 	return !dirty_layout;

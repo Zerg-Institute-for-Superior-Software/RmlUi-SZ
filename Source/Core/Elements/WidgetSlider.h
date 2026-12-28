@@ -23,6 +23,9 @@ public:
 	/// Updates the key repeats for the increment / decrement arrows.
 	void Update();
 
+	/// Updates the slider parts and cancels any active interaction when disabled.
+	void OnDisabledChange();
+
 	/// Sets the position of the bar.
 	/// @param[in] bar_position The new position of the bar (0 representing the start of the track, 1 representing the end).
 	void SetBarPosition(float bar_position);
@@ -75,16 +78,9 @@ private:
 
 	/// Called when the slider's bar position is set or dragged.
 	/// @param[in] bar_position The new position of the bar (0 representing the start of the track, 1 representing the end).
-	/// @return The new position of the bar.
-	float OnBarChange(float bar_position);
-	/// Called when the slider is incremented by one 'line', either by the down / right key or a mouse-click on the
-	/// increment arrow.
-	/// @return The new position of the bar.
-	float OnLineIncrement();
-	/// Called when the slider is decremented by one 'line', either by the up / left key or a mouse-click on the
-	/// decrement arrow.
-	/// @return The new position of the bar.
-	float OnLineDecrement();
+	void OnBarChange(float bar_position);
+	/// Move one step in response to an arrow key or button.
+	void StepLine(bool increment);
 
 	/// Determine the normalized bar position given an absolute position coordinate.
 	/// @param[in] absolute_position Absolute position along the axis determined by 'orientation'.
@@ -94,8 +90,8 @@ private:
 	void PositionBar();
 	void ResizeProgress();
 
-	// Clamps the new value, sets it on the slider and returns it as a normalized number from 0 to 1.
-	float SetValueInternal(float new_value, bool force_submit_change_event = true);
+	// Clamp the new value and update the bar before notifying change listeners.
+	void SetValueInternal(float new_value, bool force_submit_change_event = true);
 
 	ElementFormControl* parent;
 
@@ -114,10 +110,11 @@ private:
 	float bar_position;
 	// If the bar is being dragged, this is the pixel offset from the start of the bar to where it was picked up.
 	float bar_drag_anchor;
+	bool dragging = false;
 
-	// Set to the auto-repeat timer if either of the arrow buttons have been pressed, -1 if they haven't.
-	float arrow_timers[2];
-	double last_update_time;
+	// Only the primary mouse button can hold an arrow down.
+	int pressed_arrow = -1;
+	double next_repeat_time = 0;
 
 	float value;
 	float min_value;
