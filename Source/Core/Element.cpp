@@ -2260,7 +2260,7 @@ void Element::GetRML(String& content, const GetRMLConfig& config)
 		content.back() = '\"';
 	}
 
-	const StringList& classes = meta->style.GetClassNameList();
+	const Span<const String> classes = meta->style.GetClassNameList();
 	if (!classes.empty())
 	{
 		content += " class=\"";

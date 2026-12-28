@@ -500,26 +500,10 @@ void ElementStyle::UpdateDefinition()
 	if (new_definition != definition)
 	{
 		PropertyIdSet changed_properties;
-		UnorderedSet<String> changed_variables;
-		UnorderedSet<ShorthandId> changed_shorthands;
-
 		if (definition)
-		{
 			changed_properties = definition->GetPropertyIds();
-			for (const auto& [name, _] : definition->GetProperties().GetCustomProperties())
-				changed_variables.insert(name);
-			for (const auto& [shorthand_id, _] : definition->GetProperties().GetVarShorthands())
-				changed_shorthands.insert(shorthand_id);
-		}
-
 		if (new_definition)
-		{
 			changed_properties |= new_definition->GetPropertyIds();
-			for (const auto& [name, _] : new_definition->GetProperties().GetCustomProperties())
-				changed_variables.insert(name);
-			for (const auto& [shorthand_id, _] : new_definition->GetProperties().GetVarShorthands())
-				changed_shorthands.insert(shorthand_id);
-		}
 
 		if (definition && new_definition)
 		{
@@ -540,11 +524,19 @@ void ElementStyle::UpdateDefinition()
 			TransitionPropertyChanges(GetPropertySources(), changed_properties, new_definition.get());
 		}
 
-		definition = new_definition;
+		// Both removed and newly applied variable declarations need to be resolved again.
+		for (const auto* source : {definition.get(), new_definition.get()})
+		{
+			if (!source)
+				continue;
+			for (const auto& [name, _] : source->GetProperties().GetCustomProperties())
+				dirty_variables.insert(name);
+			for (const auto& [shorthand_id, _] : source->GetProperties().GetVarShorthands())
+				dirty_var_shorthands.insert(shorthand_id);
+		}
 
+		definition = std::move(new_definition);
 		DirtyProperties(changed_properties);
-		dirty_variables.insert(std::make_move_iterator(changed_variables.begin()), std::make_move_iterator(changed_variables.end()));
-		dirty_var_shorthands.insert(changed_shorthands.begin(), changed_shorthands.end());
 	}
 }
 
@@ -591,46 +583,70 @@ bool ElementStyle::SetClass(const String& class_name, bool activate)
 	if (class_name.empty())
 		return false;
 
-	const auto class_location = std::find(classes.begin(), classes.end(), class_name);
+	if (String* single = std::get_if<String>(&classes))
+	{
+		const bool present = (*single == class_name);
+		if (present == activate)
+			return false;
 
-	bool changed = false;
+		if (!activate)
+			single->clear();
+		else if (single->empty())
+			*single = class_name;
+		else
+			classes = StringList{*single, class_name};
+		return true;
+	}
+
+	auto& list = std::get<StringList>(classes);
+	const auto it = std::find(list.begin(), list.end(), class_name);
+	const bool present = (it != list.end());
+	if (present == activate)
+		return false;
+
 	if (activate)
-	{
-		if (class_location == classes.end())
-		{
-			classes.push_back(class_name);
-			changed = true;
-		}
-	}
+		list.push_back(class_name);
 	else
-	{
-		if (class_location != classes.end())
-		{
-			classes.erase(class_location);
-			changed = true;
-		}
-	}
-
-	return changed;
+		list.erase(it);
+	return true;
 }
 
 bool ElementStyle::IsClassSet(const String& class_name) const
 {
-	return std::find(classes.begin(), classes.end(), class_name) != classes.end();
+	const auto names = GetClassNameList();
+	return std::find(names.begin(), names.end(), class_name) != names.end();
 }
 
 void ElementStyle::SetClassNames(const String& class_names)
 {
-	classes.clear();
-	classes.reserve(std::count(class_names.begin(), class_names.end(), ' ') + 1);
 	size_t start, end = 0;
-	while (StringUtilities::NextAttributeToken(class_names, start, end))
+	if (!StringUtilities::NextAttributeToken(class_names, start, end))
+	{
+		classes.emplace<String>();
+		return;
+	}
+
+	const size_t first_start = start;
+	const size_t first_length = end - start;
+	if (!StringUtilities::NextAttributeToken(class_names, start, end))
+	{
+		classes.emplace<String>(class_names, first_start, first_length);
+		return;
+	}
+
+	if (!std::holds_alternative<StringList>(classes))
+		classes.emplace<StringList>();
+	auto& list = std::get<StringList>(classes);
+	list.clear();
+	list.reserve(std::count(class_names.begin(), class_names.end(), ' ') + 1);
+	list.emplace_back(class_names, first_start, first_length);
+	do
 	{
 		const size_t length = end - start;
 		const auto matches = [&](const String& name) { return name.size() == length && class_names.compare(start, length, name) == 0; };
-		if (std::none_of(classes.begin(), classes.end(), matches))
-			classes.emplace_back(class_names, start, length);
-	}
+		if (std::none_of(list.begin(), list.end(), matches))
+			list.emplace_back(class_names, start, length);
+	} while (StringUtilities::NextAttributeToken(class_names, start, end));
 }
 
 void ElementStyle::SetDefaultDisplay(Style::Display display)
@@ -645,21 +661,20 @@ void ElementStyle::SetDefaultDisplay(Style::Display display)
 String ElementStyle::GetClassNames() const
 {
 	String class_names;
-	for (size_t i = 0; i < classes.size(); i++)
+	for (const String& name : GetClassNameList())
 	{
-		if (i != 0)
-		{
-			class_names += " ";
-		}
-		class_names += classes[i];
+		if (!class_names.empty())
+			class_names += ' ';
+		class_names += name;
 	}
-
 	return class_names;
 }
 
-const StringList& ElementStyle::GetClassNameList() const
+Span<const String> ElementStyle::GetClassNameList() const
 {
-	return classes;
+	if (const String* single = std::get_if<String>(&classes))
+		return {single, single->empty() ? size_t(0) : size_t(1)};
+	return std::get<StringList>(classes);
 }
 
 bool ElementStyle::SetProperty(PropertyId id, const Property& property)

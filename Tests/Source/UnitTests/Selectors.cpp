@@ -625,6 +625,39 @@ TEST_CASE("Selectors.shared_negation")
 	TestsShell::ShutdownShell();
 }
 
+TEST_CASE("Selectors.single_and_multiple_classes")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(<rml><body><div class=" row "/></body></rml>)");
+	REQUIRE(document);
+	Element* row = document->QuerySelector(".row");
+	REQUIRE(row);
+	CHECK(row->GetClassNames() == "row");
+	row->SetClass("row", true);
+	row->SetClass("missing", false);
+	row->SetClass("selected", true);
+	CHECK(row->GetClassNames() == "row selected");
+	CHECK(document->QuerySelector(".row.selected") == row);
+	CHECK(document->GetInnerRML().find("class=\"row selected\"") != String::npos);
+	row->SetClass("row", false);
+	CHECK(row->GetClassNames() == "selected");
+	row->SetClassNames("  reset\treset\fother ");
+	CHECK(row->GetClassNames() == "reset other");
+	row->SetClassNames("single");
+	CHECK(document->GetInnerRML().find("class=\"single\"") != String::npos);
+	row->SetClass("single", false);
+	CHECK(row->GetClassNames().empty());
+	CHECK_FALSE(row->HasAttribute("class"));
+	CHECK_FALSE(row->IsClassSet(""));
+	row->SetClass("again", true);
+	CHECK(document->QuerySelector(".again") == row);
+	row->SetClassNames(" \t\f");
+	CHECK(row->GetClassNames().empty());
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 TEST_CASE("Selectors.attribute_token_changes")
 {
 	Context* context = TestsShell::GetContext();

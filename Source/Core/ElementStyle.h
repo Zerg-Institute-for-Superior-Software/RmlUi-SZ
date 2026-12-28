@@ -3,8 +3,10 @@
 #include "../../Include/RmlUi/Core/ComputedValues.h"
 #include "../../Include/RmlUi/Core/PropertyDictionary.h"
 #include "../../Include/RmlUi/Core/PropertyIdSet.h"
+#include "../../Include/RmlUi/Core/Span.h"
 #include "../../Include/RmlUi/Core/Types.h"
 #include <optional>
+#include <variant>
 
 namespace Rml {
 
@@ -59,7 +61,7 @@ public:
 	/// @return A string containing all the classes on the element, separated by spaces.
 	String GetClassNames() const;
 	/// Return the active class list.
-	const StringList& GetClassNameList() const;
+	Span<const String> GetClassNameList() const;
 
 	/// Sets a local property override on the element to a pre-parsed value.
 	/// @param[in] id The ID  of the new property.
@@ -227,8 +229,8 @@ private:
 	// Element these properties belong to
 	Element* element;
 
-	// The list of classes applicable to this object.
-	StringList classes;
+	// Keep the common single class inline. Once extended, reuse the list for subsequent toggles.
+	std::variant<String, StringList> classes;
 	// This element's current pseudo-classes.
 	PseudoClassMap pseudo_classes;
 
