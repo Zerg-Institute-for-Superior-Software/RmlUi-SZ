@@ -1106,28 +1106,45 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 
 	bool dirty_font_face_handle = false;
 
-	// Dependency names are only needed to check whether a dirty variable affects this property.
 	SmallUnorderedSet<String> variable_dependencies;
-	auto* dependencies = dirty_variables.empty() ? nullptr : &variable_dependencies;
-	for (auto it = Iterate(); !it.AtEnd(); ++it)
-	{
-		variable_dependencies.clear();
-		auto id_property_pair = *it;
-		const PropertyId id = id_property_pair.first;
-		const Property* property = ResolveVariables(id, &id_property_pair.second, dependencies, property_storage);
-		if (!property)
-			continue;
-
-		for (const String& variable_name : variable_dependencies)
+	auto ComputeProperty = [&](PropertyId id, const Property& source) {
+		const Property* property = &source;
+		if (source.unit == Unit::VAR_EXPRESSION || source.unit == Unit::SHORTHAND_PLACEHOLDER)
 		{
-			if (dirty_variables.count(variable_name) != 0)
-				dirty_properties.Insert(id);
+			variable_dependencies.clear();
+			auto* dependencies = dirty_variables.empty() ? nullptr : &variable_dependencies;
+			property = ResolveVariables(id, property, dependencies, property_storage);
+			if (!property)
+				return;
+
+			for (const String& name : variable_dependencies)
+			{
+				if (dirty_variables.count(name) != 0)
+					dirty_properties.Insert(id);
+			}
 		}
 
 		if (dirty_em_properties && (property->unit == Unit::EM || property->unit == Unit::FONTEFFECT))
 			dirty_properties.Insert(id);
 
 		ComputeValue(values, dp_ratio, vp_dimensions, font_size, document_font_size, dirty_font_face_handle, id, property);
+	};
+
+	// Only a mix of inline and stylesheet declarations needs duplicate filtering.
+	const auto& local = inline_properties.GetProperties();
+	if (definition && !local.empty())
+	{
+		for (auto it = Iterate(); !it.AtEnd(); ++it)
+		{
+			const auto entry = *it;
+			ComputeProperty(entry.first, entry.second);
+		}
+	}
+	else
+	{
+		const auto& properties = definition ? definition->GetProperties().GetProperties() : local;
+		for (const auto& [id, property] : properties)
+			ComputeProperty(id, property);
 	}
 
 	if (animation_variable_dependencies && !dirty_variables.empty())
@@ -1155,22 +1172,25 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 
 PropertyIdSet ElementStyle::PropagateDirtyProperties()
 {
-	// Next, pass inheritable dirty properties onto our children
-	PropertyIdSet dirty_inherited_properties = (dirty_properties & StyleSheetSpecification::GetRegisteredInheritedProperties());
-
-	// Special case for text-overflow: It's not really inherited, but the value is used by the element's children. Insert
-	// it here so they are notified of a change.
-	if (dirty_properties.Contains(PropertyId::TextOverflow))
-		dirty_inherited_properties.Insert(PropertyId::TextOverflow);
-
-	// Propagate dirty inherited properties to children. Var shorthands are local to the element and never inherited.
-	if (!dirty_inherited_properties.Empty() || !dirty_variables.empty())
+	// Only nodes with children need to compute the subset of properties to inherit.
+	const int num_children = element->GetNumChildren(true);
+	if (num_children > 0)
 	{
-		for (int i = 0; i < element->GetNumChildren(true); i++)
+		PropertyIdSet inherited = dirty_properties & StyleSheetSpecification::GetRegisteredInheritedProperties();
+		// Children also use text-overflow, although it is not inherited.
+		if (dirty_properties.Contains(PropertyId::TextOverflow))
+			inherited.Insert(PropertyId::TextOverflow);
+
+		const bool pass_variables = !dirty_variables.empty();
+		if (!inherited.Empty() || pass_variables)
 		{
-			auto child = element->GetChild(i);
-			child->GetStyle()->dirty_properties |= dirty_inherited_properties;
-			child->GetStyle()->dirty_variables.insert(dirty_variables.begin(), dirty_variables.end());
+			for (int i = 0; i < num_children; i++)
+			{
+				ElementStyle* child = element->GetChild(i)->GetStyle();
+				child->dirty_properties |= inherited;
+				if (pass_variables)
+					child->dirty_variables.insert(dirty_variables.begin(), dirty_variables.end());
+			}
 		}
 	}
 

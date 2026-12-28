@@ -17,6 +17,46 @@
 
 using namespace Rml;
 
+TEST_CASE("custom_properties.switch_property_sources")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(
+		<rml><head><style>
+			body { --gap: 6px; font-size: 16px; }
+			.row { padding: var(--gap); width: 4em; }
+		</style></head><body><div class="row"><span style="width: var(--gap);"/></div></body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	Element* row = document->GetChild(0);
+	REQUIRE(row);
+	Element* child = row->GetChild(0);
+	REQUIRE(child);
+	const auto& values = row->GetComputedValues();
+	CHECK(values.padding_left().value == 6);
+	CHECK(values.width().value == 64);
+	CHECK(child->GetComputedValues().width().value == 6);
+
+	row->SetProperty("padding-left", "2px");
+	document->SetProperty("--gap", "9px");
+	document->SetProperty("font-size", "20px");
+	context->Update();
+	CHECK(values.padding_left().value == 2);
+	CHECK(values.padding_right().value == 9);
+	CHECK(values.width().value == 80);
+	CHECK(child->GetComputedValues().width().value == 9);
+
+	row->RemoveProperty(PropertyId::PaddingLeft);
+	context->Update();
+	CHECK(values.padding_left().value == 9);
+	row->SetClass("row", false);
+	context->Update();
+	CHECK(values.padding_left().value == 0);
+	CHECK(child->GetComputedValues().width().value == 9);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 TEST_CASE("custom_properties.nested_inherited")
 {
 	static const String basic_rml = R"(

@@ -186,6 +186,11 @@ SharedPtr<const ElementDefinition> StyleSheet::GetElementDefinition(const Elemen
 {
 	RMLUI_ASSERT_NONRECURSIVE;
 
+	// Text nodes inherit their style and never match selectors.
+	const String& tag = element->GetTagName();
+	if (tag == "#text")
+		return nullptr;
+
 	// Reuse scratch buffer to avoid allocations. Make sure we don't call this function recursively.
 	Vector<const StyleSheetNode*>& applicable_nodes = stylesheet_scratch->applicable_nodes;
 	applicable_nodes.clear();
@@ -207,14 +212,8 @@ SharedPtr<const ElementDefinition> StyleSheet::GetElementDefinition(const Elemen
 		}
 	};
 
-	// See if there are any styles defined for this element.
-	const String& tag = element->GetTagName();
 	const String& id = element->GetId();
 	const Span<const String> class_names = element->GetStyle()->GetClassNameList();
-
-	// Text elements are never matched.
-	if (tag == "#text")
-		return nullptr;
 
 	// First, look up the indexed requirements.
 	if (!id.empty())
