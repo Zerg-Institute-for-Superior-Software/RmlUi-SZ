@@ -378,6 +378,11 @@ TEST_CASE("Element")
 		inner_rml = document->GetInnerRML();
 		CHECK(inner_rml == R"(<div>This is a <span>sample</span>.</div>)");
 
+		div->SetProperty("--accent", "#fc0");
+		CHECK(document->GetInnerRML() == R"(<div style="--accent: #fc0;">This is a <span>sample</span>.</div>)");
+		div->RemoveProperty("--accent");
+		CHECK(document->GetInnerRML() == inner_rml);
+
 		div->SetProperty("cursor", "x<y");
 		inner_rml = document->GetInnerRML();
 		CHECK(inner_rml == R"(<div style="cursor: x&lt;y;">This is a <span>sample</span>.</div>)");

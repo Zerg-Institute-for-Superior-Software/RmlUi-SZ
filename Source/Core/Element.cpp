@@ -1654,7 +1654,9 @@ static Element* QuerySelectorMatchRecursive(const StyleSheetNodeListRaw& nodes, 
 			}
 		}
 
-		if (child->GetNumChildren(true) > 0)
+		// Avoid a recursive call for a lone text child. Still visit non-DOM children of select controls.
+		const int child_count = child->GetNumChildren(true);
+		if (child_count > 1 || (child_count == 1 && child->GetChild(0)->GetTagName() != "#text"))
 		{
 			if (Element* match = QuerySelectorMatchRecursive(nodes, child, scope, results))
 				return match;
@@ -2219,35 +2221,35 @@ void Element::GetRML(String& content, const GetRMLConfig& config)
 
 	const PropertyDictionary& local_properties = meta->style.GetLocalStyleProperties();
 	if (!local_properties.Empty())
+	{
 		content += " style=\"";
 
-	for (const auto& [id, property] : local_properties.GetProperties())
-	{
-		// Skip placeholders for shorthands that are pending substitution, the shorthand itself is serialized below.
-		if (property.unit == Unit::SHORTHAND_PLACEHOLDER)
-			continue;
-		content += StyleSheetSpecification::GetPropertyName(id);
-		content += ": ";
-		StringUtilities::AppendEncodedRml(content, property.ToString());
-		content += "; ";
-	}
-	for (const auto& [name, property] : local_properties.GetCustomProperties())
-	{
-		content += name;
-		content += ": ";
-		StringUtilities::AppendEncodedRml(content, property.ToString());
-		content += "; ";
-	}
-	for (const auto& [shorthand_id, property] : local_properties.GetVarShorthands())
-	{
-		content += StyleSheetSpecification::GetShorthandName(shorthand_id);
-		content += ": ";
-		StringUtilities::AppendEncodedRml(content, property.ToString());
-		content += "; ";
-	}
-
-	if (!local_properties.Empty())
+		for (const auto& [id, property] : local_properties.GetProperties())
+		{
+			// Skip placeholders for shorthands that are pending substitution, the shorthand itself is serialized below.
+			if (property.unit == Unit::SHORTHAND_PLACEHOLDER)
+				continue;
+			content += StyleSheetSpecification::GetPropertyName(id);
+			content += ": ";
+			StringUtilities::AppendEncodedRml(content, property.ToString());
+			content += "; ";
+		}
+		for (const auto& [name, property] : local_properties.GetCustomProperties())
+		{
+			content += name;
+			content += ": ";
+			StringUtilities::AppendEncodedRml(content, property.ToString());
+			content += "; ";
+		}
+		for (const auto& [shorthand_id, property] : local_properties.GetVarShorthands())
+		{
+			content += StyleSheetSpecification::GetShorthandName(shorthand_id);
+			content += ": ";
+			StringUtilities::AppendEncodedRml(content, property.ToString());
+			content += "; ";
+		}
 		content.back() = '\"';
+	}
 
 	const StringList& classes = meta->style.GetClassNameList();
 	if (!classes.empty())

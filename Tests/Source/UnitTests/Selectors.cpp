@@ -591,6 +591,35 @@ TEST_CASE("Selectors.placeholder")
 	TestsShell::ShutdownShell();
 }
 
+TEST_CASE("Selectors.attribute_token_changes")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(<rml><body style="font-family: LatoLatin;"><div id="a">Label</div></body></rml>)");
+	REQUIRE(document);
+	Element* a = document->GetElementById("a");
+	REQUIRE(a);
+
+	a->SetClassNames("cellar\tcell\r\ncell-2");
+	CHECK(document->QuerySelector("[class~=cell]") == a);
+	CHECK_FALSE(a->Matches("[class~='cell cell-2']"));
+	CHECK_FALSE(a->Matches("[class~='']"));
+	a->SetClass("cell", false);
+	CHECK_FALSE(document->QuerySelector("[class~=cell]"));
+
+	// Direct edits to the attribute don't update the list used by .class selectors.
+	Variant* attribute = a->GetAttribute("class");
+	REQUIRE(attribute);
+	*attribute = String("row\fcell");
+	CHECK(document->QuerySelector("[class~=cell]") == a);
+	a->SetAttribute("data-count", 42);
+	CHECK(a->Matches("[data-count~=42]"));
+	a->RemoveAttribute("class");
+	CHECK_FALSE(a->Matches("[class~=cell]"));
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 TEST_CASE("Selectors.sibling_groups")
 {
 	Context* context = TestsShell::GetContext();

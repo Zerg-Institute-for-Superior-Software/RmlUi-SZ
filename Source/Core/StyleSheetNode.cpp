@@ -191,6 +191,20 @@ bool StyleSheetNode::MatchStructuralSelector(const Element* element, const Eleme
 	return true;
 }
 
+static bool ContainsAttributeToken(const String& value, const String& token)
+{
+	if (value.size() < token.size() || token.empty())
+		return false;
+
+	size_t start, end = 0;
+	while (StringUtilities::NextAttributeToken(value, start, end))
+	{
+		if (end - start == token.size() && value.compare(start, token.size(), token) == 0)
+			return true;
+	}
+	return false;
+}
+
 bool StyleSheetNode::MatchAttributes(const Element* element) const
 {
 	for (const AttributeSelector& attribute : selector.attributes)
@@ -200,6 +214,14 @@ bool StyleSheetNode::MatchAttributes(const Element* element) const
 			return false;
 		if (attribute.type == AttributeSelectorType::Always)
 			continue;
+
+		// Most token lists are already strings. Keep their matching path free of conversion temporaries.
+		if (attribute.type == AttributeSelectorType::InList && variant->GetType() == Variant::STRING)
+		{
+			if (!ContainsAttributeToken(variant->GetReference<String>(), attribute.value))
+				return false;
+			continue;
+		}
 
 		String buffer;
 		const String* element_value_ptr = &buffer;
@@ -226,21 +248,9 @@ bool StyleSheetNode::MatchAttributes(const Element* element) const
 				return false;
 			break;
 		case AttributeSelectorType::InList:
-		{
-			bool found = false;
-			size_t start, end = 0;
-			while (StringUtilities::NextAttributeToken(element_value, start, end))
-			{
-				if (end - start == css_value.size() && element_value.compare(start, end - start, css_value) == 0)
-				{
-					found = true;
-					break;
-				}
-			}
-			if (!found)
+			if (!ContainsAttributeToken(element_value, css_value))
 				return false;
-		}
-		break;
+			break;
 		case AttributeSelectorType::BeginsWithThenHyphen:
 			// Begins with 'css_value' followed by a hyphen, or matches exactly.
 			if (!BeginsWith(element_value, css_value) || (element_value.size() != css_value.size() && element_value[css_value.size()] != '-'))
