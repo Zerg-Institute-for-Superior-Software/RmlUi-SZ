@@ -35,7 +35,7 @@ target_sources(rmlui_backend_Win32_GL2 INTERFACE
 	"${CMAKE_CURRENT_LIST_DIR}/RmlUi_Renderer_GL2.h"
 	"${CMAKE_CURRENT_LIST_DIR}/RmlUi_Include_Windows.h"
 )
-target_link_libraries(rmlui_backend_Win32_GL2 INTERFACE rmlui_backend_common_headers OpenGL::GL)
+target_link_libraries(rmlui_backend_Win32_GL2 INTERFACE rmlui_backend_common_headers imm32 OpenGL::GL)
 
 add_library(rmlui_backend_Win32_VK INTERFACE)
 target_sources(rmlui_backend_Win32_VK INTERFACE
@@ -47,7 +47,7 @@ target_sources(rmlui_backend_Win32_VK INTERFACE
 	"${CMAKE_CURRENT_LIST_DIR}/RmlUi_Include_Vulkan.h"
 	"${CMAKE_CURRENT_LIST_DIR}/RmlUi_Vulkan/ShadersCompiledSPV.h"
 )
-target_link_libraries(rmlui_backend_Win32_VK INTERFACE rmlui_backend_common_headers)
+target_link_libraries(rmlui_backend_Win32_VK INTERFACE rmlui_backend_common_headers imm32)
 
 add_library(rmlui_backend_Win32_DX11 INTERFACE)
 target_sources(rmlui_backend_Win32_DX11 INTERFACE
@@ -58,7 +58,7 @@ target_sources(rmlui_backend_Win32_DX11 INTERFACE
 	"${CMAKE_CURRENT_LIST_DIR}/RmlUi_Renderer_DX11.h"
 	"${CMAKE_CURRENT_LIST_DIR}/RmlUi_Include_Windows.h"
 )
-target_link_libraries(rmlui_backend_Win32_DX11 INTERFACE rmlui_backend_common_headers d3d11.lib dxgi.lib d3dcompiler.lib)
+target_link_libraries(rmlui_backend_Win32_DX11 INTERFACE rmlui_backend_common_headers imm32 d3d11.lib dxgi.lib d3dcompiler.lib)
 
 add_library(rmlui_backend_Win32_DX12 INTERFACE)
 target_sources(rmlui_backend_Win32_DX12 INTERFACE
@@ -69,7 +69,7 @@ target_sources(rmlui_backend_Win32_DX12 INTERFACE
 	"${CMAKE_CURRENT_LIST_DIR}/RmlUi_Renderer_DX12.h"
 	"${CMAKE_CURRENT_LIST_DIR}/RmlUi_Include_DirectX_12.h"
 )
-target_link_libraries(rmlui_backend_Win32_DX12 INTERFACE rmlui_backend_common_headers)
+target_link_libraries(rmlui_backend_Win32_DX12 INTERFACE rmlui_backend_common_headers imm32)
 
 add_library(rmlui_backend_X11_GL2 INTERFACE)
 target_sources(rmlui_backend_X11_GL2 INTERFACE

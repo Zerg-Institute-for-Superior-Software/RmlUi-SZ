@@ -9,7 +9,7 @@
 #include <RmlUi/Core/TextInputHandler.h>
 #include <string.h>
 
-// Used to interact with the input method editor (IME). Users of MinGW should manually link to this.
+// When compiling this file outside the CMake targets, MinGW users must link imm32 for IME support.
 #ifdef _MSC_VER
 	#pragma comment(lib, "imm32")
 #endif
@@ -197,7 +197,7 @@ static void IMECompleteComposition(HWND window_handle)
 {
 	if (HIMC context = ImmGetContext(window_handle))
 	{
-		ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_COMPLETE, NULL);
+		ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
 		ImmReleaseContext(window_handle, context);
 	}
 }
