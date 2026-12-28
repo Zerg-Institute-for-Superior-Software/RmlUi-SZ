@@ -45,6 +45,13 @@ public:
 	/// consider any text element not applicable.
 	bool IsApplicable(const Element* element, const Element* scope) const;
 
+	// Only for matching children of one container within a single DOM query.
+	struct SiblingMatchCache {
+		const StyleSheetNode* node = nullptr;
+		bool ancestors_match = false;
+	};
+	bool IsApplicable(const Element* element, const Element* scope, SiblingMatchCache& cache) const;
+
 	/// Returns the specificity of this node.
 	int GetSpecificity() const;
 

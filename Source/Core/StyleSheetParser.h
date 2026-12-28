@@ -37,8 +37,9 @@ public:
 	/// Converts a selector query to a tree of nodes.
 	/// @param[out] root_node Node to construct into.
 	/// @param[in] selectors The selector rules as a string value.
+	/// @param[in,out] parse_error If provided, set to true when a selector or nested selector fails to parse.
 	/// @return The list of leaf nodes in the constructed tree, which are all owned by the root node.
-	static StyleSheetNodeListRaw ConstructNodes(StyleSheetNode& root_node, const String& selectors);
+	static StyleSheetNodeListRaw ConstructNodes(StyleSheetNode& root_node, const String& selectors, bool* parse_error);
 
 	/// Initialises property parsers. Call after initialisation of StylesheetSpecification.
 	static void Initialise();
@@ -55,8 +56,10 @@ private:
 	/// @param[in] rule The rule name to parse
 	/// @param[in] properties The dictionary of properties
 	/// @param[in] rule_specificity The specific of the rule
+	/// @param[in,out] parse_error Propagates errors from structural selectors to the enclosing query.
 	/// @return The leaf node of the rule, or nullptr on parse failure.
-	static StyleSheetNode* ImportProperties(StyleSheetNode* node, const String& rule, const PropertyDictionary& properties, int rule_specificity);
+	static StyleSheetNode* ImportProperties(StyleSheetNode* node, const String& rule, const PropertyDictionary& properties, int rule_specificity,
+		bool* parse_error = nullptr);
 
 	/// Attempts to parse a @keyframes block
 	bool ParseKeyframeBlock(KeyframesMap& keyframes_map, const String& identifier, const String& rules, const PropertyDictionary& properties);

@@ -3,6 +3,7 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/Types.h>
 #include <doctest.h>
 
@@ -587,6 +588,62 @@ TEST_CASE("Selectors.placeholder")
 	CheckSelector(":placeholder-shown", "");
 
 	context->UnloadDocument(document);
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("Selectors.sibling_groups")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(<rml><body>
+		<div id="grid">
+			<div id="one" class="row"><div id="a" class="cell"/><div id="b" class="cell hidden"/><div id="c" class="cell"/></div>
+			<div id="two"><div id="d" class="cell"/><div id="e" class="cell"/></div>
+			<div class="row"><div id="f" class="cell"><div id="g" class="cell"/></div></div>
+		</div>
+	</body></rml>)");
+	REQUIRE(document);
+	Element* grid = document->GetElementById("grid");
+	REQUIRE(grid);
+
+	auto check = [grid](const String& selector, const String& expected) {
+		CAPTURE(selector);
+		ElementList elements{grid};
+		grid->QuerySelectorAll(elements, selector);
+		CHECK(ElementListToIds(elements) == "grid " + expected);
+		REQUIRE(elements.size() >= 2);
+		CHECK(grid->QuerySelector(selector) == elements[1]);
+	};
+
+	const String query = ":scope > div.row > div.cell:not(.hidden)";
+	check(query, "a c f");
+	check(".row .cell:not(.hidden)", "a c f g");
+	check(".hidden + .cell", "c");
+	check(".cell ~ .cell", "b c e");
+	check(".row > .cell:not(.hidden), #two > .cell, #a", "a c d e f");
+
+	document->GetElementById("one")->SetClass("row", false);
+	document->GetElementById("two")->SetClass("row", true);
+	document->GetElementById("d")->SetClass("hidden", true);
+	check(query, "e f");
+
+	Element* one = document->GetElementById("one");
+	Element* two = document->GetElementById("two");
+	CHECK(one->QuerySelector(":scope > .cell") == document->GetElementById("a"));
+	CHECK(two->QuerySelector(":scope > .cell") == document->GetElementById("d"));
+	CHECK(two->Matches(".row"));
+	CHECK(document->GetElementById("e")->Closest(".row") == two);
+	Factory::ClearStyleSheetCache();
+	check(query, "e f");
+
+	// A partial parse must still report invalid selectors each time, including inside :not().
+	TestsShell::SetNumExpectedWarnings(4);
+	for (int i = 0; i < 2; ++i)
+	{
+		CHECK(grid->QuerySelector("#one, [") == one);
+		CHECK(grid->QuerySelector("#two:not(:nth-child)") == two);
+	}
+
+	document->Close();
 	TestsShell::ShutdownShell();
 }
 

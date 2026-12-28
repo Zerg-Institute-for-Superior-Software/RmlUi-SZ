@@ -370,6 +370,26 @@ bool StyleSheetNode::IsApplicable(const Element* element, const Element* scope) 
 	return true;
 }
 
+bool StyleSheetNode::IsApplicable(const Element* element, const Element* scope, SiblingMatchCache& cache) const
+{
+	if (!Match(element, scope))
+		return false;
+	if (!parent || !parent->parent)
+		return true;
+
+	// Child and descendant selectors start their traversal at the same parent for all siblings.
+	// With + or ~, the starting point depends on the candidate, so always traverse those.
+	if (selector.combinator != SelectorCombinator::Child && selector.combinator != SelectorCombinator::Descendant)
+		return TraverseMatch(element, scope);
+
+	if (cache.node != this)
+	{
+		cache.node = this;
+		cache.ancestors_match = TraverseMatch(element, scope);
+	}
+	return cache.ancestors_match;
+}
+
 void StyleSheetNode::CalculateAndSetSpecificity()
 {
 	// First calculate the specificity of this node alone.

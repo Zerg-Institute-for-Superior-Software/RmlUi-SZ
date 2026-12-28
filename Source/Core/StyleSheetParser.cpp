@@ -955,7 +955,7 @@ void StyleSheetParser::ParseProperties(PropertyDictionary& parsed_properties, co
 	stream = nullptr;
 }
 
-StyleSheetNodeListRaw StyleSheetParser::ConstructNodes(StyleSheetNode& root_node, const String& selectors)
+StyleSheetNodeListRaw StyleSheetParser::ConstructNodes(StyleSheetNode& root_node, const String& selectors, bool* parse_error)
 {
 	const PropertyDictionary empty_properties;
 
@@ -966,10 +966,14 @@ StyleSheetNodeListRaw StyleSheetParser::ConstructNodes(StyleSheetNode& root_node
 
 	for (const String& selector : selector_list)
 	{
-		StyleSheetNode* leaf_node = ImportProperties(&root_node, selector, empty_properties, 0);
+		StyleSheetNode* leaf_node = ImportProperties(&root_node, selector, empty_properties, 0, parse_error);
 
 		if (!leaf_node)
+		{
+			if (parse_error)
+				*parse_error = true;
 			Log::Message(Log::LT_WARNING, "Invalid selector '%s' encountered.", selector.c_str());
+		}
 		else if (leaf_node != &root_node)
 			leaf_nodes.push_back(leaf_node);
 	}
@@ -1082,7 +1086,7 @@ void StyleSheetParser::ReadProperties(AbstractPropertyParser& property_parser)
 }
 
 StyleSheetNode* StyleSheetParser::ImportProperties(StyleSheetNode* node, const String& rule, const PropertyDictionary& properties,
-	int rule_specificity)
+	int rule_specificity, bool* parse_error)
 {
 	StyleSheetNode* leaf_node = node;
 
@@ -1158,7 +1162,7 @@ StyleSheetNode* StyleSheetParser::ImportProperties(StyleSheetNode* node, const S
 				case ':':
 				{
 					String pseudo_class_name = ExtractUnescapedSelectorToken(rule, start_index + 1, end_index);
-					StructuralSelector node_selector = StyleSheetFactory::GetSelector(pseudo_class_name);
+					StructuralSelector node_selector = StyleSheetFactory::GetSelector(pseudo_class_name, parse_error);
 					if (node_selector.type != StructuralSelectorType::Invalid)
 						selector.structural_selectors.push_back(node_selector);
 					else

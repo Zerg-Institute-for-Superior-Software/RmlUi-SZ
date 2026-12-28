@@ -32,6 +32,7 @@
 #include "Pool.h"
 #include "PropertiesIterator.h"
 #include "StringUtilitiesInternal.h"
+#include "StyleSheetFactory.h"
 #include "StyleSheetNode.h"
 #include "StyleSheetParser.h"
 #include "TransformState.h"
@@ -1145,8 +1146,8 @@ Element* Element::GetParentNode() const
 
 Element* Element::Closest(const String& selectors) const
 {
-	StyleSheetNode root_node;
-	StyleSheetNodeListRaw leaf_nodes = StyleSheetParser::ConstructNodes(root_node, selectors);
+	const auto tree = StyleSheetFactory::GetQuerySelectorTree(selectors);
+	const auto& leaf_nodes = tree->leafs;
 
 	if (leaf_nodes.empty())
 	{
@@ -1619,29 +1620,23 @@ void Element::GetElementsByClassName(ElementList& elements, const String& class_
 	return ElementUtilities::GetElementsByClassName(elements, this, class_name);
 }
 
-static Element* QuerySelectorMatchChildren(const StyleSheetNodeListRaw& nodes, Element* container, Element* scope);
-
-static Element* QuerySelectorMatchRecursive(const StyleSheetNodeListRaw& nodes, Element* element, Element* scope)
+// Both query APIs walk the DOM in document order. With no result list, stop at the first match.
+static Element* QuerySelectorMatchRecursive(const StyleSheetNodeListRaw& nodes, Element* container, Element* scope, ElementList* results)
 {
-	if (element->GetNumChildren(true) != element->GetNumChildren(false))
+	const int num_children = container->GetNumChildren();
+	if (container->GetNumChildren(true) != num_children)
 	{
-		if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
+		if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(container))
 		{
 			if (Element* select_box = select->GetSelectBoxElement())
 			{
-				if (Element* match = QuerySelectorMatchChildren(nodes, select_box, scope))
+				if (Element* match = QuerySelectorMatchRecursive(nodes, select_box, scope, results))
 					return match;
 			}
 		}
 	}
 
-	return QuerySelectorMatchChildren(nodes, element, scope);
-}
-
-static Element* QuerySelectorMatchChildren(const StyleSheetNodeListRaw& nodes, Element* container, Element* scope)
-{
-	const int num_children = container->GetNumChildren();
-
+	StyleSheetNode::SiblingMatchCache cache;
 	for (int i = 0; i < num_children; i++)
 	{
 		Element* child = container->GetChild(i);
@@ -1650,61 +1645,29 @@ static Element* QuerySelectorMatchChildren(const StyleSheetNodeListRaw& nodes, E
 
 		for (const StyleSheetNode* node : nodes)
 		{
-			if (node->IsApplicable(child, scope))
-				return child;
+			if (node->IsApplicable(child, scope, cache))
+			{
+				if (!results)
+					return child;
+				results->push_back(child);
+				break;
+			}
 		}
 
-		Element* matching_element = QuerySelectorMatchRecursive(nodes, child, scope);
-		if (matching_element)
-			return matching_element;
+		if (child->GetNumChildren(true) > 0)
+		{
+			if (Element* match = QuerySelectorMatchRecursive(nodes, child, scope, results))
+				return match;
+		}
 	}
 
 	return nullptr;
 }
 
-static void QuerySelectorAllMatchChildren(ElementList& matching_elements, const StyleSheetNodeListRaw& nodes, Element* container, Element* scope);
-
-static void QuerySelectorAllMatchRecursive(ElementList& matching_elements, const StyleSheetNodeListRaw& nodes, Element* element, Element* scope)
-{
-	if (element->GetNumChildren(true) != element->GetNumChildren(false))
-	{
-		if (auto* select = rmlui_dynamic_cast<ElementFormControlSelect*>(element))
-		{
-			if (Element* select_box = select->GetSelectBoxElement())
-				QuerySelectorAllMatchChildren(matching_elements, nodes, select_box, scope);
-		}
-	}
-
-	QuerySelectorAllMatchChildren(matching_elements, nodes, element, scope);
-}
-
-static void QuerySelectorAllMatchChildren(ElementList& matching_elements, const StyleSheetNodeListRaw& nodes, Element* container, Element* scope)
-{
-	const int num_children = container->GetNumChildren();
-
-	for (int i = 0; i < num_children; i++)
-	{
-		Element* child = container->GetChild(i);
-		if (child->GetTagName() == "#text")
-			continue;
-
-		for (const StyleSheetNode* node : nodes)
-		{
-			if (node->IsApplicable(child, scope))
-			{
-				matching_elements.push_back(child);
-				break;
-			}
-		}
-
-		QuerySelectorAllMatchRecursive(matching_elements, nodes, child, scope);
-	}
-}
-
 Element* Element::QuerySelector(const String& selectors)
 {
-	StyleSheetNode root_node;
-	StyleSheetNodeListRaw leaf_nodes = StyleSheetParser::ConstructNodes(root_node, selectors);
+	const auto tree = StyleSheetFactory::GetQuerySelectorTree(selectors);
+	const auto& leaf_nodes = tree->leafs;
 
 	if (leaf_nodes.empty())
 	{
@@ -1712,13 +1675,13 @@ Element* Element::QuerySelector(const String& selectors)
 		return nullptr;
 	}
 
-	return QuerySelectorMatchRecursive(leaf_nodes, this, this);
+	return QuerySelectorMatchRecursive(leaf_nodes, this, this, nullptr);
 }
 
 void Element::QuerySelectorAll(ElementList& elements, const String& selectors)
 {
-	StyleSheetNode root_node;
-	StyleSheetNodeListRaw leaf_nodes = StyleSheetParser::ConstructNodes(root_node, selectors);
+	const auto tree = StyleSheetFactory::GetQuerySelectorTree(selectors);
+	const auto& leaf_nodes = tree->leafs;
 
 	if (leaf_nodes.empty())
 	{
@@ -1726,13 +1689,13 @@ void Element::QuerySelectorAll(ElementList& elements, const String& selectors)
 		return;
 	}
 
-	QuerySelectorAllMatchRecursive(elements, leaf_nodes, this, this);
+	QuerySelectorMatchRecursive(leaf_nodes, this, this, &elements);
 }
 
 bool Element::Matches(const String& selectors)
 {
-	StyleSheetNode root_node;
-	StyleSheetNodeListRaw leaf_nodes = StyleSheetParser::ConstructNodes(root_node, selectors);
+	const auto tree = StyleSheetFactory::GetQuerySelectorTree(selectors);
+	const auto& leaf_nodes = tree->leafs;
 
 	if (leaf_nodes.empty())
 	{

@@ -7,6 +7,7 @@ namespace Rml {
 class StyleSheetContainer;
 enum class StructuralSelectorType;
 struct StructuralSelector;
+struct SelectorTree;
 
 /**
     Creates stylesheets on the fly as needed. The factory keeps a cache of built sheets for optimisation.
@@ -29,10 +30,14 @@ public:
 	/// Clear the style sheet cache.
 	static void ClearStyleSheetCache();
 
+	/// Parse a DOM query or reuse its immutable selector tree.
+	static SharedPtr<const SelectorTree> GetQuerySelectorTree(const String& selectors);
+
 	/// Returns one of the available node selectors.
 	/// @param name[in] The name of the desired selector.
-	/// @return The selector registered with the given name, or nullptr if none exists.
-	static StructuralSelector GetSelector(const String& name);
+	/// @param[in,out] parse_error If provided, set to true on invalid parameters or nested selectors.
+	/// @return The registered selector, or a selector of type Invalid if the name is unknown.
+	static StructuralSelector GetSelector(const String& name, bool* parse_error);
 
 private:
 	StyleSheetFactory();
@@ -43,6 +48,12 @@ private:
 	// Individual loaded stylesheets
 	using StyleSheets = UnorderedMap<String, UniquePtr<const StyleSheetContainer>>;
 	StyleSheets stylesheets;
+
+	struct QueryEntry {
+		String selectors;
+		SharedPtr<const SelectorTree> tree;
+	};
+	Array<QueryEntry, 16> query_cache;
 
 	// Custom complex selectors available for style sheets.
 	using SelectorMap = UnorderedMap<String, StructuralSelectorType>;

@@ -73,9 +73,32 @@ const StyleSheetContainer* StyleSheetFactory::GetStyleSheetContainer(const Strin
 void StyleSheetFactory::ClearStyleSheetCache()
 {
 	instance->stylesheets.clear();
+	instance->query_cache = {};
 }
 
-StructuralSelector StyleSheetFactory::GetSelector(const String& name)
+SharedPtr<const SelectorTree> StyleSheetFactory::GetQuerySelectorTree(const String& selectors)
+{
+	// Only retain short, successfully parsed queries. A collision costs a reparse, never
+	// a false match. The tree contains no element pointers and can be used with any scope.
+	QueryEntry* entry = nullptr;
+	if (instance && selectors.size() <= 256)
+	{
+		auto& entries = instance->query_cache;
+		entry = &entries[Hash<String>{}(selectors) % entries.size()];
+		if (entry->tree && entry->selectors == selectors)
+			return entry->tree;
+	}
+
+	auto tree = MakeShared<SelectorTree>();
+	tree->root = MakeUnique<StyleSheetNode>();
+	bool parse_error = false;
+	tree->leafs = StyleSheetParser::ConstructNodes(*tree->root, selectors, &parse_error);
+	if (entry && !parse_error && !tree->leafs.empty())
+		*entry = {selectors, tree};
+	return tree;
+}
+
+StructuralSelector StyleSheetFactory::GetSelector(const String& name, bool* parse_error)
 {
 	SelectorMap::const_iterator it;
 	const size_t parameter_start = name.find('(');
@@ -106,6 +129,8 @@ StructuralSelector StyleSheetFactory::GetSelector(const String& name)
 
 	if (requires_parameter != has_parameter)
 	{
+		if (parse_error)
+			*parse_error = true;
 		Log::Message(Log::LT_WARNING, "Invalid selector ':%s' encountered, expected %s parameters", name.c_str(),
 			requires_parameter ? "parenthesized" : "no");
 		return StructuralSelector(StructuralSelectorType::Invalid, 0, 0);
@@ -123,7 +148,7 @@ StructuralSelector StyleSheetFactory::GetSelector(const String& name)
 		{
 			auto list = MakeShared<SelectorTree>();
 			list->root = MakeUnique<StyleSheetNode>();
-			list->leafs = StyleSheetParser::ConstructNodes(*list->root, parameters);
+			list->leafs = StyleSheetParser::ConstructNodes(*list->root, parameters, parse_error);
 
 			int specificity = 0;
 			for (const StyleSheetNode* node : list->leafs)
