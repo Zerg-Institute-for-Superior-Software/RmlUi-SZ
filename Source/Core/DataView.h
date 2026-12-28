@@ -117,7 +117,11 @@ private:
 	DataViewList views_to_add;
 	DataViewList views_to_remove;
 
-	using NameViewMap = UnorderedMap<String, Vector<DataView*>>;
+	struct ViewBucket {
+		Vector<DataView*> views;
+		bool sorted = false;
+	};
+	using NameViewMap = UnorderedMap<String, ViewBucket>;
 	NameViewMap name_view_map;
 };
 

@@ -1136,12 +1136,26 @@ TEST_CASE("data_binding.data_for_large_rebuild_and_removal")
 	CHECK(list->GetChild(0)->GetInnerRML() == "0");
 	CHECK(list->GetChild(249)->GetInnerRML() == "747");
 
+	// Reuse the same view order across updates, then invalidate it by removing rows.
+	for (int value : {748, 749, 750})
+	{
+		items.back() = value;
+		handle.DirtyVariable("items");
+		context->Update();
+		CHECK(list->GetChild(249)->GetInnerRML() == ToString(value));
+	}
+
 	// Shrink to 10 items.
 	items.resize(10);
 	handle.DirtyVariable("items");
 	context->Update();
 	CHECK(list->GetNumChildren() == 11);
 	CHECK(list->GetChild(9)->GetInnerRML() == "27");
+
+	items.back() = 42;
+	handle.DirtyVariable("items");
+	context->Update();
+	CHECK(list->GetChild(9)->GetInnerRML() == "42");
 
 	// Shrink all the way to 0, then re-grow to 50.
 	items.clear();

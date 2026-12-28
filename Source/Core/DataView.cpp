@@ -121,9 +121,12 @@ bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 				dirty_views.push_back(view_ptr);
 				for (const String& variable_name : view_ptr->GetVariableNameList())
 				{
-					Vector<DataView*>& bucket = name_view_map[variable_name];
-					if (bucket.empty() || bucket.back() != view_ptr)
-						bucket.push_back(view_ptr);
+					ViewBucket& bucket = name_view_map[variable_name];
+					if (bucket.views.empty() || bucket.views.back() != view_ptr)
+					{
+						bucket.views.push_back(view_ptr);
+						bucket.sorted = false;
+					}
 				}
 
 				ElementViewEntry& entry = element_view_map[element];
@@ -141,14 +144,21 @@ bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 			views_to_add.clear();
 		}
 
+		// A single variable can reuse its update order while membership stays fixed.
+		// Still snapshot the pointers before invoking any callbacks.
+		ViewBucket* single_bucket = nullptr;
 		for (const String& variable_name : dirty_variables)
 		{
 			auto it = name_view_map.find(variable_name);
-			if (it != name_view_map.end())
-				dirty_views.insert(dirty_views.end(), it->second.begin(), it->second.end());
+			if (it == name_view_map.end())
+				continue;
+			ViewBucket& bucket = it->second;
+			if (dirty_views.empty() && dirty_variables.size() == 1)
+				single_bucket = &bucket;
+			dirty_views.insert(dirty_views.end(), bucket.views.begin(), bucket.views.end());
 		}
 
-		if (dirty_views.size() > 1)
+		if (dirty_views.size() > 1 && (!single_bucket || !single_bucket->sorted))
 		{
 			{
 				RMLUI_ZoneScopedN("DataViews::Update  Remove duplicates");
@@ -168,6 +178,11 @@ bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 						return !left->IsPostChildren();
 					return left->GetSortOrder() < right->GetSortOrder();
 				});
+			}
+			if (single_bucket)
+			{
+				single_bucket->views = dirty_views;
+				single_bucket->sorted = true;
 			}
 		}
 
@@ -290,7 +305,8 @@ bool DataViews::Update(DataModel& model, const DirtyVariables& dirty_variables)
 				auto it = name_view_map.find(name);
 				if (it != name_view_map.end())
 				{
-					Vector<DataView*>& bucket = it->second;
+					it->second.sorted = false;
+					Vector<DataView*>& bucket = it->second.views;
 					bucket.erase(std::remove_if(bucket.begin(), bucket.end(),
 									 [&removed_views](const DataView* v) { return removed_views.count(v) != 0; }),
 						bucket.end());
