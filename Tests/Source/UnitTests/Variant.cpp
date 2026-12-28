@@ -1,8 +1,23 @@
 #include <RmlUi/Core/Types.h>
 #include <RmlUi/Core/Variant.h>
 #include <doctest.h>
+#include <limits>
 
 using namespace Rml;
+
+TEST_CASE("Variant.DecimalIntegers")
+{
+	CHECK(ToString(0) == "0");
+	CHECK(ToString(-42) == "-42");
+	CHECK(ToString(byte(255)) == "255");
+	CHECK(ToString(123u) == "123");
+	CHECK(ToString(-456L) == "-456");
+	CHECK(ToString(789UL) == "789");
+	CHECK(ToString(std::numeric_limits<int64_t>::min()) == "-9223372036854775808");
+	CHECK(ToString(std::numeric_limits<uint64_t>::max()) == "18446744073709551615");
+	CHECK(Variant(std::numeric_limits<int>::min()).Get<String>() == CreateString("%d", std::numeric_limits<int>::min()));
+	CHECK(Variant(std::numeric_limits<unsigned int>::max()).Get<String>() == CreateString("%u", std::numeric_limits<unsigned int>::max()));
+}
 
 TEST_CASE("Variant.ScopedEnum")
 {

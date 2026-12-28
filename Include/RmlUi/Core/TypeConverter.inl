@@ -313,46 +313,60 @@ STRING_VECTOR_CONVERTER(Colourf, float, 4);
 FLOAT_STRING_CONVERTER(float);
 FLOAT_STRING_CONVERTER(double);
 
+namespace Detail {
+	template <typename T>
+	bool FormatDecimalInteger(T value, String& dest)
+	{
+		// digits10 excludes the leading partial digit. Reserve one more for a minus sign.
+		char buffer[std::numeric_limits<T>::digits10 + 2];
+		const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+		if (result.ec != std::errc())
+			return false;
+		dest.assign(buffer, size_t(result.ptr - buffer));
+		return true;
+	}
+} // namespace Detail
+
 template <>
 class TypeConverter<int, String> {
 public:
-	static bool Convert(const int& src, String& dest) { return FormatString(dest, "%d", src) > 0; }
+	static bool Convert(const int& src, String& dest) { return Detail::FormatDecimalInteger(src, dest); }
 };
 
 template <>
 class TypeConverter<unsigned int, String> {
 public:
-	static bool Convert(const unsigned int& src, String& dest) { return FormatString(dest, "%u", src) > 0; }
+	static bool Convert(const unsigned int& src, String& dest) { return Detail::FormatDecimalInteger(src, dest); }
 };
 
 template <>
 class TypeConverter<long, String> {
 public:
-	static bool Convert(const long& src, String& dest) { return FormatString(dest, "%ld", src) > 0; }
+	static bool Convert(const long& src, String& dest) { return Detail::FormatDecimalInteger(src, dest); }
 };
 
 template <>
 class TypeConverter<unsigned long, String> {
 public:
-	static bool Convert(const unsigned long& src, String& dest) { return FormatString(dest, "%lu", src) > 0; }
+	static bool Convert(const unsigned long& src, String& dest) { return Detail::FormatDecimalInteger(src, dest); }
 };
 
 template <>
 class TypeConverter<long long, String> {
 public:
-	static bool Convert(const long long& src, String& dest) { return FormatString(dest, "%lld", src) > 0; }
+	static bool Convert(const long long& src, String& dest) { return Detail::FormatDecimalInteger(src, dest); }
 };
 
 template <>
 class TypeConverter<unsigned long long, String> {
 public:
-	static bool Convert(const unsigned long long& src, String& dest) { return FormatString(dest, "%llu", src) > 0; }
+	static bool Convert(const unsigned long long& src, String& dest) { return Detail::FormatDecimalInteger(src, dest); }
 };
 
 template <>
 class TypeConverter<byte, String> {
 public:
-	static bool Convert(const byte& src, String& dest) { return FormatString(dest, "%hhu", src) > 0; }
+	static bool Convert(const byte& src, String& dest) { return Detail::FormatDecimalInteger(src, dest); }
 };
 
 template <>

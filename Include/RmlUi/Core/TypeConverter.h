@@ -4,6 +4,8 @@
 #include "Platform.h"
 #include "StringUtilities.h"
 #include "Types.h"
+#include <charconv>
+#include <limits>
 #include <stdio.h>
 #include <stdlib.h>
 #include <type_traits>
