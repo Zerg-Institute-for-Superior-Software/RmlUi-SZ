@@ -976,6 +976,30 @@ void ElementStyle::DirtyProperty(PropertyId id)
 	dirty_properties.Insert(id);
 }
 
+// These properties have no dependents among the element's other computed values. During
+// animation, avoid resetting and rebuilding unrelated layout, font and paint properties.
+bool ElementStyle::TryComputeOpacityAndTransform(Style::ComputedValues& values, const Style::ComputedValues* parent_values)
+{
+	PropertyIdSet other = dirty_properties;
+	other.Erase(PropertyId::Opacity);
+	other.Erase(PropertyId::Transform);
+	if (!other.Empty() || !dirty_variables.empty() || !dirty_var_shorthands.empty())
+		return false;
+
+	const bool update_opacity = dirty_properties.Contains(PropertyId::Opacity);
+	const bool update_transform = dirty_properties.Contains(PropertyId::Transform);
+	const Property* opacity = update_opacity ? GetLocalProperty(PropertyId::Opacity) : nullptr;
+	const Property* transform = update_transform ? GetLocalProperty(PropertyId::Transform) : nullptr;
+	if ((opacity && opacity->unit != Unit::NUMBER) || (transform && transform->unit != Unit::TRANSFORM))
+		return false;
+
+	if (update_opacity)
+		values.opacity(opacity ? opacity->Get<float>() : (parent_values ? *parent_values : DefaultComputedValues()).opacity());
+	if (update_transform)
+		values.has_local_transform(transform && transform->Get<TransformPtr>() != nullptr);
+	return true;
+}
+
 PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const Style::ComputedValues* parent_values,
 	const Style::ComputedValues* document_values, bool values_are_default_initialized, float dp_ratio, Vector2f vp_dimensions)
 {
@@ -983,6 +1007,9 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 		return PropertyIdSet();
 
 	RMLUI_ZoneScopedC(0xFF7F50);
+
+	if (!values_are_default_initialized && TryComputeOpacityAndTransform(values, parent_values))
+		return PropagateDirtyProperties();
 
 	// We're a bit conservative here and recompute shorthand substitutions also if any variables have been dirtied at
 	// all. @performance We could be more strict and only recompute shorthands if any variables they *use* have been dirtied.
@@ -1123,6 +1150,11 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 			GetFontEngineInterface()->GetFontFaceHandle(values.font_family(), values.font_style(), values.font_weight(), (int)values.font_size()));
 	}
 
+	return PropagateDirtyProperties();
+}
+
+PropertyIdSet ElementStyle::PropagateDirtyProperties()
+{
 	// Next, pass inheritable dirty properties onto our children
 	PropertyIdSet dirty_inherited_properties = (dirty_properties & StyleSheetSpecification::GetRegisteredInheritedProperties());
 

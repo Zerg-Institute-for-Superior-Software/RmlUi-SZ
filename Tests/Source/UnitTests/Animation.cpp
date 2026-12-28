@@ -1,6 +1,7 @@
 #include "../Common/TestsInterface.h"
 #include "../Common/TestsShell.h"
 #include "../Common/TypesToString.h"
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -902,6 +903,84 @@ TEST_CASE("transition.display_and_visibility")
 		document->Close();
 	}
 
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("animation.opacity_and_transform_updates")
+{
+	TestsSystemInterface* system = TestsShell::GetTestsSystemInterface();
+	Context* context = TestsShell::GetContext();
+	system->SetManualTime(0);
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(
+		<rml><head><style>
+			@keyframes move {
+				from { transform: translateX(0px) scale(1); opacity: 0.2; }
+				to { transform: translateX(40px) scale(2); opacity: 1; }
+			}
+			div { animation: move 0.2s linear; width: 80px; }
+		</style></head><body><div><span/><span style="opacity: 0.7;"/></div></body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	Element* item = document->GetChild(0);
+	REQUIRE(item);
+	REQUIRE(item->GetNumChildren() == 2);
+	Element* child = item->GetChild(1);
+
+	system->SetManualTime(0.05);
+	context->Update();
+	REQUIRE(item->GetProperty(PropertyId::Transform));
+	const Property snapshot = *item->GetProperty(PropertyId::Transform);
+	const String first_frame = snapshot.ToString();
+	CHECK(item->GetComputedValues().opacity() == doctest::Approx(0.4f));
+	CHECK(item->GetChild(0)->GetComputedValues().opacity() == doctest::Approx(0.4f));
+	CHECK(child->GetComputedValues().opacity() == doctest::Approx(0.7f));
+	CHECK(item->GetComputedValues().has_local_transform());
+
+	child->RemoveProperty(PropertyId::Opacity);
+	system->SetManualTime(0.10);
+	context->Update();
+	CHECK(snapshot.ToString() == first_frame);
+	CHECK(item->GetProperty<String>("transform") != first_frame);
+	CHECK(child->GetComputedValues().opacity() == doctest::Approx(0.6f));
+	CHECK(item->GetComputedValues().width().value == 80.f);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("animation.opacity_and_transform_fallbacks")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(
+		<rml><head><style>
+			body { --fade: 0.3; opacity: 0.8; }
+			.faded { opacity: var(--fade); }
+		</style></head><body><div/></body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	Element* item = document->GetChild(0);
+	REQUIRE(item);
+	item->SetProperty("transform", "translateX(5px)");
+	context->Update();
+	CHECK(item->GetComputedValues().has_local_transform());
+	CHECK(item->GetComputedValues().opacity() == doctest::Approx(0.8f));
+
+	item->SetClass("faded", true);
+	item->RemoveProperty(PropertyId::Transform);
+	context->Update();
+	CHECK_FALSE(item->GetComputedValues().has_local_transform());
+	CHECK(item->GetComputedValues().opacity() == doctest::Approx(0.3f));
+
+	document->SetProperty("--fade", "0.5");
+	item->SetProperty("width", "65px");
+	context->Update();
+	CHECK(item->GetComputedValues().opacity() == doctest::Approx(0.5f));
+	CHECK(item->GetComputedValues().width().value == 65.f);
+	item->SetClass("faded", false);
+	context->Update();
+	CHECK(item->GetComputedValues().opacity() == doctest::Approx(0.8f));
+
+	document->Close();
 	TestsShell::ShutdownShell();
 }
 

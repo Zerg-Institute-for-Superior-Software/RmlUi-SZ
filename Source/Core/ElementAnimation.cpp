@@ -250,22 +250,19 @@ static Property InterpolateProperties(const Property& p0, const Property& p1, fl
 			return Property{t0, Unit::TRANSFORM};
 		}
 
-		// Build the new, interpolating transform
-		UniquePtr<Transform> t(new Transform);
-		t->GetPrimitives().reserve(t0->GetPrimitives().size());
-
-		for (size_t i = 0; i < prim0.size(); i++)
+		// Interpolate a private copy so previously returned frames remain unchanged.
+		auto t = MakeShared<Transform>(prim0);
+		auto& primitives = t->GetPrimitives();
+		for (size_t i = 0; i < primitives.size(); i++)
 		{
-			TransformPrimitive p = prim0[i];
-			if (!TransformUtilities::InterpolateWith(p, prim1[i], alpha))
+			if (!TransformUtilities::InterpolateWith(primitives[i], prim1[i], alpha))
 			{
 				RMLUI_ERRORMSG("Transform primitives can not be interpolated. Were the transforms properly prepared for interpolation?");
 				return Property{t0, Unit::TRANSFORM};
 			}
-			t->AddPrimitive(p);
 		}
 
-		return Property{TransformPtr(std::move(t)), Unit::TRANSFORM};
+		return Property{std::move(t), Unit::TRANSFORM};
 	}
 
 	if (p0.unit == Unit::DECORATOR && p1.unit == Unit::DECORATOR)

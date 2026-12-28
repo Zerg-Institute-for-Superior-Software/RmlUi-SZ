@@ -194,6 +194,9 @@ private:
 
 	void DirtyProperties(const PropertyIdSet& properties);
 
+	bool TryComputeOpacityAndTransform(Style::ComputedValues& values, const Style::ComputedValues* parent_values);
+	PropertyIdSet PropagateDirtyProperties();
+
 	const Property* ResolveVariables(PropertyId id, const Property* property, SmallUnorderedSet<String>* variable_dependencies,
 		Property& property_storage) const;
 

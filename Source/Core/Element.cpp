@@ -3128,6 +3128,8 @@ void Element::AdvanceAnimations()
 		// Move all completed animations to the end of the list
 		auto it_completed =
 			std::partition(animations.begin(), animations.end(), [](const ElementAnimation& animation) { return !animation.IsComplete(); });
+		if (it_completed == animations.end())
+			return;
 
 		Vector<Dictionary> dictionary_list;
 		Vector<bool> is_transition;
@@ -3236,16 +3238,13 @@ void Element::UpdateTransformState()
 		{
 			// First find the current element's transform
 			const int n = transform_ptr->GetNumPrimitives();
-			for (int i = 0; i < n; ++i)
+			if (n > 0)
 			{
-				const TransformPrimitive& primitive = transform_ptr->GetPrimitive(i);
-				Matrix4f matrix = TransformUtilities::ResolveTransform(primitive, *this);
-				transform *= matrix;
 				have_transform = true;
-			}
+				transform = TransformUtilities::ResolveTransform(transform_ptr->GetPrimitive(0), *this);
+				for (int i = 1; i < n; ++i)
+					transform *= TransformUtilities::ResolveTransform(transform_ptr->GetPrimitive(i), *this);
 
-			if (have_transform)
-			{
 				// Compute the transform origin
 				Vector3f transform_origin(pos.x + size.x * 0.5f, pos.y + size.y * 0.5f, 0);
 
@@ -3279,13 +3278,13 @@ void Element::UpdateTransformState()
 
 			if (auto parent_perspective = parent_state.GetLocalPerspective())
 			{
-				transform = *parent_perspective * transform;
+				transform = have_transform ? *parent_perspective * transform : *parent_perspective;
 				have_transform = true;
 			}
 
 			if (auto parent_transform = parent_state.GetTransform())
 			{
-				transform = *parent_transform * transform;
+				transform = have_transform ? *parent_transform * transform : *parent_transform;
 				have_transform = true;
 			}
 		}
