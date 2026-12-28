@@ -19,4 +19,18 @@ inline bool NextAttributeToken(const String& input, size_t& start, size_t& end)
 	return start != end;
 }
 
+inline bool ContainsAttributeToken(const String& value, const String& token)
+{
+	if (value.size() < token.size() || token.empty())
+		return false;
+
+	size_t start, end = 0;
+	while (NextAttributeToken(value, start, end))
+	{
+		if (end - start == token.size() && value.compare(start, token.size(), token) == 0)
+			return true;
+	}
+	return false;
+}
+
 } // namespace Rml::StringUtilities

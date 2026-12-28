@@ -1627,7 +1627,8 @@ void Element::GetElementsByClassName(ElementList& elements, const String& class_
 }
 
 // Both query APIs walk the DOM in document order. With no result list, stop at the first match.
-static Element* QuerySelectorMatchRecursive(const StyleSheetNodeListRaw& nodes, Element* container, Element* scope, ElementList* results)
+template <typename Matches>
+static Element* QuerySelectorMatchRecursive(Element* container, ElementList* results, const Matches& matches)
 {
 	const int num_children = container->GetNumChildren();
 	if (container->GetNumChildren(true) != num_children)
@@ -1636,7 +1637,7 @@ static Element* QuerySelectorMatchRecursive(const StyleSheetNodeListRaw& nodes, 
 		{
 			if (Element* select_box = select->GetSelectBoxElement())
 			{
-				if (Element* match = QuerySelectorMatchRecursive(nodes, select_box, scope, results))
+				if (Element* match = QuerySelectorMatchRecursive(select_box, results, matches))
 					return match;
 			}
 		}
@@ -1649,27 +1650,54 @@ static Element* QuerySelectorMatchRecursive(const StyleSheetNodeListRaw& nodes, 
 		if (child->GetTagName() == "#text")
 			continue;
 
-		for (const StyleSheetNode* node : nodes)
+		if (matches(child, cache))
 		{
-			if (node->IsApplicable(child, scope, cache))
-			{
-				if (!results)
-					return child;
-				results->push_back(child);
-				break;
-			}
+			if (!results)
+				return child;
+			results->push_back(child);
 		}
 
 		// Avoid a recursive call for a lone text child. Still visit non-DOM children of select controls.
 		const int child_count = child->GetNumChildren(true);
 		if (child_count > 1 || (child_count == 1 && child->GetChild(0)->GetTagName() != "#text"))
 		{
-			if (Element* match = QuerySelectorMatchRecursive(nodes, child, scope, results))
+			if (Element* match = QuerySelectorMatchRecursive(child, results, matches))
 				return match;
 		}
 	}
 
 	return nullptr;
+}
+
+static Element* QuerySelectorMatch(const StyleSheetNodeListRaw& nodes, Element* scope, ElementList* results)
+{
+	// Resolve a standalone token test once per query. Read the live attribute for every
+	// candidate, since a mutable attribute may differ from the element's class list.
+	if (nodes.size() == 1)
+	{
+		if (const auto* attribute = nodes.front()->GetStandaloneTokenSelector())
+		{
+			auto matches = [attribute](const Element* child, StyleSheetNode::SiblingMatchCache&) {
+				const Variant* value = child->GetAttribute(attribute->name);
+				if (!value)
+					return false;
+				if (value->GetType() == Variant::STRING)
+					return StringUtilities::ContainsAttributeToken(value->GetReference<String>(), attribute->value);
+				return StringUtilities::ContainsAttributeToken(value->Get<String>(), attribute->value);
+			};
+			return QuerySelectorMatchRecursive(scope, results, matches);
+		}
+	}
+
+	auto matches = [&nodes, scope](const Element* child, StyleSheetNode::SiblingMatchCache& cache) {
+		for (const StyleSheetNode* node : nodes)
+		{
+			if (node->IsApplicable(child, scope, cache))
+				return true;
+		}
+		return false;
+	};
+	return QuerySelectorMatchRecursive(scope, results, matches);
 }
 
 Element* Element::QuerySelector(const String& selectors)
@@ -1683,7 +1711,7 @@ Element* Element::QuerySelector(const String& selectors)
 		return nullptr;
 	}
 
-	return QuerySelectorMatchRecursive(leaf_nodes, this, this, nullptr);
+	return QuerySelectorMatch(leaf_nodes, this, nullptr);
 }
 
 void Element::QuerySelectorAll(ElementList& elements, const String& selectors)
@@ -1697,7 +1725,7 @@ void Element::QuerySelectorAll(ElementList& elements, const String& selectors)
 		return;
 	}
 
-	QuerySelectorMatchRecursive(leaf_nodes, this, this, &elements);
+	QuerySelectorMatch(leaf_nodes, this, &elements);
 }
 
 bool Element::Matches(const String& selectors)

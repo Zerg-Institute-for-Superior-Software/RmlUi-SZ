@@ -51,6 +51,9 @@ public:
 	};
 	bool IsApplicable(const Element* element, const Element* scope, SiblingMatchCache& cache) const;
 
+	// Returns the attribute for a complete [name~=token] selector without other requirements.
+	const AttributeSelector* GetStandaloneTokenSelector() const;
+
 	/// Returns the specificity of this node.
 	int GetSpecificity() const;
 

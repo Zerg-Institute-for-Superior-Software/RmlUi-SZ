@@ -207,18 +207,13 @@ bool StyleSheetNode::MatchStructuralSelector(const Element* element, const Eleme
 	return true;
 }
 
-static bool ContainsAttributeToken(const String& value, const String& token)
+const AttributeSelector* StyleSheetNode::GetStandaloneTokenSelector() const
 {
-	if (value.size() < token.size() || token.empty())
-		return false;
-
-	size_t start, end = 0;
-	while (StringUtilities::NextAttributeToken(value, start, end))
-	{
-		if (end - start == token.size() && value.compare(start, token.size(), token) == 0)
-			return true;
-	}
-	return false;
+	if (selector.attributes.size() != 1 || selector.attributes.front().type != AttributeSelectorType::InList || (parent && parent->parent) ||
+		!selector.tag.empty() || !selector.id.empty() || !selector.class_names.empty() || !selector.pseudo_class_names.empty() ||
+		!selector.structural_selectors.empty())
+		return nullptr;
+	return &selector.attributes.front();
 }
 
 bool StyleSheetNode::MatchAttributes(const Element* element) const
@@ -234,7 +229,7 @@ bool StyleSheetNode::MatchAttributes(const Element* element) const
 		// Most token lists are already strings. Keep their matching path free of conversion temporaries.
 		if (attribute.type == AttributeSelectorType::InList && variant->GetType() == Variant::STRING)
 		{
-			if (!ContainsAttributeToken(variant->GetReference<String>(), attribute.value))
+			if (!StringUtilities::ContainsAttributeToken(variant->GetReference<String>(), attribute.value))
 				return false;
 			continue;
 		}
@@ -264,7 +259,7 @@ bool StyleSheetNode::MatchAttributes(const Element* element) const
 				return false;
 			break;
 		case AttributeSelectorType::InList:
-			if (!ContainsAttributeToken(element_value, css_value))
+			if (!StringUtilities::ContainsAttributeToken(element_value, css_value))
 				return false;
 			break;
 		case AttributeSelectorType::BeginsWithThenHyphen:
@@ -390,7 +385,7 @@ bool StyleSheetNode::IsApplicable(const Element* element, const Element* scope) 
 		return false;
 
 	// Walk up through all our parent nodes, each one of them must be matched by some ancestor or sibling element.
-	if (parent && !TraverseMatch(element, scope))
+	if (parent && parent->parent && !TraverseMatch(element, scope))
 		return false;
 
 	return true;

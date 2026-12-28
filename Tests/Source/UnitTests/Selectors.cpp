@@ -680,6 +680,13 @@ TEST_CASE("Selectors.attribute_token_changes")
 	CHECK(document->QuerySelector("[class~=cell]") == a);
 	a->SetAttribute("data-count", 42);
 	CHECK(a->Matches("[data-count~=42]"));
+	CHECK(document->QuerySelector("[data-count~=42]") == a);
+	CHECK_FALSE(document->QuerySelector("[class~='row cell']"));
+	CHECK_FALSE(document->QuerySelector("[class~='']"));
+	CHECK_FALSE(document->QuerySelector("span[class~=cell]"));
+	CHECK_FALSE(document->QuerySelector("section [class~=cell]"));
+	CHECK_FALSE(document->QuerySelector("[class~=cell]:not(#a)"));
+	CHECK(document->QuerySelector("[class~=missing], [class~=cell]") == a);
 	a->RemoveAttribute("class");
 	CHECK_FALSE(a->Matches("[class~=cell]"));
 
@@ -778,6 +785,11 @@ TEST_CASE("Selectors.select_options")
 	ElementList by_class;
 	document->GetElementsByClassName(by_class, "choice");
 	CHECK(ElementListToIds(by_class) == "opt1 opt2");
+
+	ElementList by_token;
+	sel->QuerySelectorAll(by_token, "[class~=choice]");
+	CHECK(ElementListToIds(by_token) == "opt1 opt2");
+	CHECK(document->QuerySelector("[class~=choice]") == opt1);
 
 	CHECK(document->QuerySelector("#opt1") == opt1);
 	CHECK(document->QuerySelector("select option") == opt1);
