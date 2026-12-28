@@ -1064,6 +1064,27 @@ int main(int argc, char** argv)
 	}
 
 	{
+		// Measure tessellation independently of layout, clipping and the box-shadow cache.
+		const Rml::RenderBox box({96.f, 48.f}, {0.f, 0.f}, {3.f, 3.f, 3.f, 3.f}, {12.f, 6.f, 12.f, 6.f});
+		const Rml::ColourbPremultiplied color(56, 189, 248, 255);
+		const Rml::ColourbPremultiplied borders[4] = {color, color, color, color};
+		run("mesh_rounded_box_100", "render", 150, [&] {
+			for (int i = 0; i < 100; ++i)
+			{
+				Rml::Mesh mesh;
+				Rml::MeshUtilities::GenerateBackgroundBorder(mesh, box, Rml::ColourbPremultiplied(255), borders);
+				g_sink += mesh.vertices.size() + mesh.indices.size();
+			}
+		});
+		run("mesh_rounded_append_100", "render", 100, [&] {
+			Rml::Mesh mesh;
+			for (int i = 0; i < 100; ++i)
+				Rml::MeshUtilities::GenerateBackgroundBorder(mesh, box, Rml::ColourbPremultiplied(255), borders);
+			g_sink += mesh.vertices.size() + mesh.indices.size();
+		});
+	}
+
+	{
 		Rml::String border_rml = R"(<rml><head><style>
 			body { font-family: BenchFont; font-size: 14px; width: 1200px; height: 700px; }
 			.b { float: left; width: 96px; height: 48px; margin: 6px; padding: 6px;

@@ -10,6 +10,8 @@
 #include <cmath>
 #include <doctest.h>
 #include <float.h>
+#include <limits>
+#include <utility>
 
 using namespace Rml;
 
@@ -297,5 +299,84 @@ TEST_CASE("ElementBackgroundBorder.border_radius_outer_scaling_and_thick_borders
 		Mesh full_mesh;
 		MeshUtilities::GenerateBackgroundBorder(full_mesh, box, bg, borders);
 		verify_mesh_validity(full_mesh, Vector2f(80.f, 80.f));
+	}
+
+	SUBCASE("An invalid corner becomes square without changing its rounded neighbor")
+	{
+		auto generate = [&](float radius) {
+			const RenderBox box(Vector2f(44.f), Vector2f(0.f), {2, 2, 2, 2}, {radius, 12, 0, 0});
+			Mesh mesh;
+			MeshUtilities::GenerateBackgroundBorder(mesh, box, bg, borders);
+			return mesh;
+		};
+		const Mesh expected = generate(0.f);
+		for (float radius : {-24.f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()})
+		{
+			CAPTURE(radius);
+			CHECK(generate(radius) == expected);
+		}
+	}
+
+	SUBCASE("A collapsed outer box still has a four-point fill")
+	{
+		const RenderBox box(Vector2f(20.f), {}, {-10, -10, -10, -10}, {1, 1, 1, 1});
+		Mesh mesh;
+		MeshUtilities::GenerateBackground(mesh, box, bg);
+		CHECK(mesh.vertices.size() == 4);
+		CHECK(mesh.indices.size() == 6);
+	}
+
+	SUBCASE("Adjacent maximum radii scale to a circle without overflowing their sum")
+	{
+		const RenderBox box(Vector2f(44.f), Vector2f(0.f), {2, 2, 2, 2}, {FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX});
+		Mesh mesh;
+		MeshUtilities::GenerateBackground(mesh, box, bg);
+		REQUIRE(mesh.vertices.size() > 4);
+		for (const Vertex& v : mesh.vertices)
+			CHECK((v.position - Vector2f(24.f)).Magnitude() == doctest::Approx(22.f));
+	}
+
+	SUBCASE("Appending a rounded border preserves the fill and interpolates colors along both arcs")
+	{
+		for (const auto& [radius, points] : {std::pair{12.f, 5}, std::pair{72.f, 15}})
+		{
+			const RenderBox box(Vector2f(156.f), {3, 5}, {2, 2, 2, 2}, {radius, radius, radius, radius});
+			const int samples = 4 * points;
+			CAPTURE(samples);
+			Mesh mesh;
+			MeshUtilities::GenerateBackground(mesh, box, bg);
+			REQUIRE(mesh.vertices.size() == size_t(samples));
+			const size_t fill_indices = mesh.indices.size();
+			REQUIRE(fill_indices == size_t(3 * (samples - 2)));
+			MeshUtilities::GenerateBackgroundBorder(mesh, box, ColourbPremultiplied(0, 0), borders);
+			REQUIRE(mesh.vertices.size() == size_t(3 * samples));
+			REQUIRE(mesh.indices.size() == fill_indices + 6 * samples);
+			for (size_t i = 0; i < mesh.indices.size(); ++i)
+			{
+				CHECK(mesh.indices[i] >= (i < fill_indices ? 0 : samples));
+				CHECK(mesh.indices[i] < (i < fill_indices ? samples : 3 * samples));
+			}
+
+			for (int i = 0; i < samples; ++i)
+			{
+				const int corner = i / points;
+				const float t = float(i % points) / float(points - 1);
+				const float angle = (float(corner + 2) + t) * (Math::RMLUI_PI / 2);
+				const Vector2f direction(std::cos(angle), std::sin(angle));
+				const Vector2f center =
+					box.GetBorderOffset() + Vector2f(corner == 0 || corner == 3 ? radius : 160 - radius, corner < 2 ? radius : 160 - radius);
+				const Vector2f inner = center + direction * (radius - 2);
+				const Vector2f outer = center + direction * radius;
+				const auto color = Math::RoundedLerp(t, borders[(corner + 3) % 4], borders[corner]);
+				const Vertex& inner_vertex = mesh.vertices[samples + 2 * i];
+				const Vertex& outer_vertex = mesh.vertices[samples + 2 * i + 1];
+				CHECK((mesh.vertices[i].position - inner).Magnitude() < 0.001f);
+				CHECK(mesh.vertices[i].colour == bg);
+				CHECK((inner_vertex.position - inner).Magnitude() < 0.001f);
+				CHECK((outer_vertex.position - outer).Magnitude() < 0.001f);
+				CHECK(inner_vertex.colour == color);
+				CHECK(outer_vertex.colour == color);
+			}
+		}
 	}
 }

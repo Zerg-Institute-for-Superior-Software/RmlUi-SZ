@@ -54,6 +54,43 @@ void MeshUtilities::GenerateLine(Mesh& mesh, Vector2f position, Vector2f size, C
 	MeshUtilities::GenerateQuad(mesh, position, size, color);
 }
 
+// A fresh mesh needs just one allocation per buffer. When appending many boxes, let the
+// vectors grow geometrically instead of copying the previous boxes on every append.
+static void ReserveBoxMesh(Mesh& mesh, const BorderMetrics& metrics, bool background, const bool* edges = nullptr,
+	const ColourbPremultiplied* colors = nullptr)
+{
+	if (!mesh.vertices.empty())
+		return;
+
+	int background_vertices = 0;
+	int border_vertices = 0;
+	int border_triangles = 0;
+	for (int i = 0; i < 4; i++)
+	{
+		const int n = metrics.arc_points[i];
+		const bool inner_arc = n > 0 && metrics.inner_radii[i].x > 0 && metrics.inner_radii[i].y > 0;
+		if (background)
+			background_vertices += inner_arc ? n : 1;
+		const int previous = (i + 3) % 4;
+		if (edges && (edges[previous] || edges[i]))
+		{
+			if (n == 0)
+				border_vertices += (colors[previous] == colors[i] ? 2 : 4);
+			else
+			{
+				border_vertices += inner_arc ? 2 * n : n + 2;
+				border_triangles += (inner_arc ? 2 : 1) * (n - 1);
+			}
+			if (edges[i])
+				border_triangles += 2;
+		}
+	}
+
+	const int background_triangles = background ? background_vertices - 2 : 0;
+	mesh.vertices.reserve(mesh.vertices.size() + background_vertices + border_vertices);
+	mesh.indices.reserve(mesh.indices.size() + 3 * (background_triangles + border_triangles));
+}
+
 void MeshUtilities::GenerateBackgroundBorder(Mesh& out_mesh, const RenderBox& render_box, ColourbPremultiplied background_color,
 	const ColourbPremultiplied border_colors[4])
 {
@@ -63,34 +100,31 @@ void MeshUtilities::GenerateBackgroundBorder(Mesh& out_mesh, const RenderBox& re
 	Vector<int>& indices = out_mesh.indices;
 
 	const EdgeSizes& border_widths = render_box.GetBorderWidths();
-	int num_borders = 0;
+	bool draw_edge[4];
+	bool has_border = false;
 	for (int i = 0; i < 4; i++)
-		if (border_colors[i].alpha > 0 && border_widths[i] > 0)
-			num_borders += 1;
+	{
+		draw_edge[i] = border_colors[i].alpha > 0 && border_widths[i] > 0;
+		has_border |= draw_edge[i];
+	}
 
 	const Vector2f fill_size = render_box.GetFillSize();
 	const bool has_background = (background_color.alpha > 0 && fill_size.x > 0 && fill_size.y > 0);
-	const bool has_border = (num_borders > 0);
 
 	if (!has_background && !has_border)
 		return;
-
-	// Reserve geometry. A conservative estimate, does not take border-radii into account and assumes same-colored borders.
-	const int estimated_num_vertices = 4 * int(has_background) + 2 * num_borders;
-	const int estimated_num_triangles = 2 * int(has_background) + 2 * num_borders;
-	vertices.reserve((int)vertices.size() + estimated_num_vertices);
-	indices.reserve((int)indices.size() + 3 * estimated_num_triangles);
 
 	// Generate the geometry.
 	GeometryBackgroundBorder geometry(vertices, indices);
 	const BorderMetrics metrics =
 		GeometryBackgroundBorder::ComputeBorderMetrics(render_box.GetBorderOffset(), border_widths, fill_size, render_box.GetBorderRadius());
 
+	ReserveBoxMesh(out_mesh, metrics, has_background, draw_edge, border_colors);
 	if (has_background)
 		geometry.DrawBackground(metrics, background_color);
 
 	if (has_border)
-		geometry.DrawBorder(metrics, border_widths, border_colors);
+		geometry.DrawBorder(metrics, draw_edge, border_colors);
 
 #if 0
 	// Debug draw vertices
@@ -128,9 +162,7 @@ void MeshUtilities::GenerateBackground(Mesh& out_mesh, const RenderBox& render_b
 	Vector<Vertex>& vertices = out_mesh.vertices;
 	Vector<int>& indices = out_mesh.indices;
 
-	// Reserve geometry. A conservative estimate, does not take border-radii into account.
-	vertices.reserve((int)vertices.size() + 4);
-	indices.reserve((int)indices.size() + 6);
+	ReserveBoxMesh(out_mesh, metrics, true);
 
 	// Generate the geometry
 	GeometryBackgroundBorder geometry(vertices, indices);

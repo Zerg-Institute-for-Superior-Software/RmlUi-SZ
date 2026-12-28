@@ -2,9 +2,49 @@
 #include "../../Include/RmlUi/Core/Box.h"
 #include "../../Include/RmlUi/Core/Math.h"
 #include <algorithm>
-#include <float.h>
+#include <cmath>
 
 namespace Rml {
+
+namespace {
+
+	struct ArcSample {
+		Vector2f direction;
+		float t;
+	};
+
+	ArcSample SampleArc(int corner, int num_points, int i)
+	{
+		const float a0 = float(corner + 2) * 0.5f * Math::RMLUI_PI;
+		const float a1 = float(corner + 3) * 0.5f * Math::RMLUI_PI;
+		const float t = float(i) / float(num_points - 1);
+		const float angle = Math::Lerp(t, a0, a1);
+		return {{Math::Cos(angle), Math::Sin(angle)}, t};
+	}
+
+	// The direction and interpolation weight depend only on the quadrant and tessellation.
+	// Share a small immutable table across backgrounds and borders, keeping the same math for larger radii.
+	const ArcSample* GetArcSamples(int corner, int num_points)
+	{
+		constexpr int limit = 12;
+		if (num_points > limit)
+			return nullptr;
+
+		struct Table {
+			ArcSample samples[4][limit - 2][limit];
+			Table()
+			{
+				for (int c = 0; c < 4; c++)
+					for (int n = 3; n <= limit; n++)
+						for (int i = 0; i < n; i++)
+							samples[c][n - 3][i] = SampleArc(c, n, i);
+			}
+		};
+		static const Table table;
+		return table.samples[corner][num_points - 3];
+	}
+
+} // namespace
 
 GeometryBackgroundBorder::GeometryBackgroundBorder(Vector<Vertex>& vertices, Vector<int>& indices) : vertices(vertices), indices(indices) {}
 
@@ -34,28 +74,35 @@ BorderMetrics GeometryBackgroundBorder::ComputeBorderMetrics(Vector2f outer_posi
 
 	// -- For curved borders, find the positions to draw ellipses around, and the scaled outer and inner radii --
 
-	const float sum_radius = (outer_radii_def[TOP_LEFT] + outer_radii_def[TOP_RIGHT] + outer_radii_def[BOTTOM_RIGHT] + outer_radii_def[BOTTOM_LEFT]);
-	const bool has_radius = (sum_radius > 0.f);
-
-	if (has_radius)
+	if (outer_radii_def != CornerSizes{})
 	{
 		auto& outer_radii = metrics.outer_radii;
-		outer_radii = outer_radii_def;
+		for (int i = 0; i < 4; i++)
+		{
+			const float radius = outer_radii_def[i];
+			outer_radii[i] = (radius > 0.f && std::isfinite(radius) ? radius : 0.f);
+		}
 
 		// Scale the outer radii per CSS Backgrounds Level 3 §4.5 so adjacent outer curves never overlap.
+		// Sum in double so even two maximum finite radii preserve their proportions.
 		const Vector2f clamped_outer_size = Math::Max(outer_size, Vector2f(0.f));
-		float scale_factor = 1.0f;
-		if (const float sum = outer_radii[TOP_LEFT] + outer_radii[TOP_RIGHT]; sum > 0.f)
-			scale_factor = Math::Min(scale_factor, clamped_outer_size.x / sum); // Top
-		if (const float sum = outer_radii[TOP_RIGHT] + outer_radii[BOTTOM_RIGHT]; sum > 0.f)
-			scale_factor = Math::Min(scale_factor, clamped_outer_size.y / sum); // Right
-		if (const float sum = outer_radii[BOTTOM_RIGHT] + outer_radii[BOTTOM_LEFT]; sum > 0.f)
-			scale_factor = Math::Min(scale_factor, clamped_outer_size.x / sum); // Bottom
-		if (const float sum = outer_radii[BOTTOM_LEFT] + outer_radii[TOP_LEFT]; sum > 0.f)
-			scale_factor = Math::Min(scale_factor, clamped_outer_size.y / sum); // Left
+		const double horizontal =
+			std::max(double(outer_radii[TOP_LEFT]) + outer_radii[TOP_RIGHT], double(outer_radii[BOTTOM_LEFT]) + outer_radii[BOTTOM_RIGHT]);
+		const double vertical =
+			std::max(double(outer_radii[TOP_LEFT]) + outer_radii[BOTTOM_LEFT], double(outer_radii[TOP_RIGHT]) + outer_radii[BOTTOM_RIGHT]);
+		if (horizontal > clamped_outer_size.x || vertical > clamped_outer_size.y)
+		{
+			const double scale =
+				std::min(horizontal > 0 ? clamped_outer_size.x / horizontal : 1.0, vertical > 0 ? clamped_outer_size.y / vertical : 1.0);
+			for (float& radius : outer_radii)
+				radius = float(radius * scale);
+		}
 
-		for (float& radius : outer_radii)
-			radius *= scale_factor;
+		for (int i = 0; i < 4; i++)
+		{
+			if (outer_radii[i] > 0.f)
+				metrics.arc_points[i] = 3 + Math::RoundToInteger(Math::Min(outer_radii[i] / 6.f, 97.f));
+		}
 
 		// Place the outer circle centers.
 		metrics.positions_outer_circle_center = {
@@ -127,23 +174,16 @@ void GeometryBackgroundBorder::DrawBackground(const BorderMetrics& metrics, Colo
 
 	for (int corner = 0; corner < 4; corner++)
 		DrawBackgroundCorner(Corner(corner), metrics.positions_inner[corner], metrics.positions_inner_circle_center[corner],
-			metrics.outer_radii[corner], metrics.inner_radii[corner], color);
+			metrics.arc_points[corner], metrics.inner_radii[corner], color);
 
 	FillBackground(offset_vertices);
 }
 
-void GeometryBackgroundBorder::DrawBorder(const BorderMetrics& metrics, EdgeSizes edge_sizes, const ColourbPremultiplied border_colors[4])
+void GeometryBackgroundBorder::DrawBorder(const BorderMetrics& metrics, const bool draw_edge[4], const ColourbPremultiplied border_colors[4])
 {
 	RMLUI_ASSERT(border_colors);
 
 	const int offset_vertices = (int)vertices.size();
-
-	const bool draw_edge[4] = {
-		edge_sizes[TOP] > 0 && border_colors[TOP].alpha > 0,
-		edge_sizes[RIGHT] > 0 && border_colors[RIGHT].alpha > 0,
-		edge_sizes[BOTTOM] > 0 && border_colors[BOTTOM].alpha > 0,
-		edge_sizes[LEFT] > 0 && border_colors[LEFT].alpha > 0,
-	};
 
 	const bool draw_corner[4] = {
 		draw_edge[TOP] || draw_edge[LEFT],
@@ -161,7 +201,7 @@ void GeometryBackgroundBorder::DrawBorder(const BorderMetrics& metrics, EdgeSize
 		{
 			DrawBorderCorner(Corner(corner), metrics.positions_outer[corner], metrics.positions_inner[corner],
 				metrics.positions_outer_circle_center[corner], metrics.positions_inner_circle_center[corner], metrics.outer_radii[corner],
-				metrics.inner_radii[corner], border_colors[edge0], border_colors[edge1]);
+				metrics.inner_radii[corner], metrics.arc_points[corner], border_colors[edge0], border_colors[edge1]);
 		}
 
 		if (draw_edge[edge1])
@@ -174,19 +214,16 @@ void GeometryBackgroundBorder::DrawBorder(const BorderMetrics& metrics, EdgeSize
 	}
 }
 
-void GeometryBackgroundBorder::DrawBackgroundCorner(Corner corner, Vector2f pos_inner, Vector2f pos_circle_center, float R, Vector2f r,
+void GeometryBackgroundBorder::DrawBackgroundCorner(Corner corner, Vector2f pos_inner, Vector2f pos_circle_center, int num_points, Vector2f r,
 	ColourbPremultiplied color)
 {
-	if (R == 0 || r.x <= 0 || r.y <= 0)
+	if (num_points == 0 || r.x <= 0 || r.y <= 0)
 	{
 		DrawPoint(pos_inner, color);
 	}
-	else if (r.x > 0 && r.y > 0)
+	else
 	{
-		const float a0 = float((int)corner + 2) * 0.5f * Math::RMLUI_PI;
-		const float a1 = float((int)corner + 3) * 0.5f * Math::RMLUI_PI;
-		const int num_points = GetNumPoints(R);
-		DrawArc(pos_circle_center, r, a0, a1, color, color, num_points);
+		DrawArc(pos_circle_center, r, corner, color, color, num_points);
 	}
 }
 
@@ -200,25 +237,25 @@ void GeometryBackgroundBorder::DrawPoint(Vector2f pos, ColourbPremultiplied colo
 	vertices[offset_vertices].colour = color;
 }
 
-void GeometryBackgroundBorder::DrawArc(Vector2f pos_center, Vector2f r, float a0, float a1, ColourbPremultiplied color0, ColourbPremultiplied color1,
+void GeometryBackgroundBorder::DrawArc(Vector2f pos_center, Vector2f r, Corner corner, ColourbPremultiplied color0, ColourbPremultiplied color1,
 	int num_points)
 {
-	RMLUI_ASSERT(num_points >= 2 && r.x > 0 && r.y > 0);
+	RMLUI_ASSERT(num_points >= 3 && r.x > 0 && r.y > 0);
 
 	const int offset_vertices = (int)vertices.size();
 
 	vertices.resize(offset_vertices + num_points);
 
+	const ArcSample* samples = GetArcSamples(corner, num_points);
+	const bool uniform = (color0 == color1);
 	for (int i = 0; i < num_points; i++)
 	{
-		const float t = float(i) / float(num_points - 1);
-
-		const float a = Math::Lerp(t, a0, a1);
-
-		const Vector2f unit_vector(Math::Cos(a), Math::Sin(a));
+		const ArcSample sample = samples ? samples[i] : SampleArc(corner, num_points, i);
+		const ColourbPremultiplied color = uniform ? color0 : Math::RoundedLerp(sample.t, color0, color1);
+		const Vector2f unit_vector = sample.direction;
 
 		vertices[offset_vertices + i].position = unit_vector * r + pos_center;
-		vertices[offset_vertices + i].colour = Math::RoundedLerp(t, color0, color1);
+		vertices[offset_vertices + i].colour = color;
 	}
 }
 
@@ -240,30 +277,25 @@ void GeometryBackgroundBorder::FillBackground(int index_start)
 }
 
 void GeometryBackgroundBorder::DrawBorderCorner(Corner corner, Vector2f pos_outer, Vector2f pos_inner, Vector2f pos_outer_circle_center,
-	Vector2f pos_inner_circle_center, float R, Vector2f r, ColourbPremultiplied color0, ColourbPremultiplied color1)
+	Vector2f pos_inner_circle_center, float R, Vector2f r, int num_points, ColourbPremultiplied color0, ColourbPremultiplied color1)
 {
-	const float a0 = float((int)corner + 2) * 0.5f * Math::RMLUI_PI;
-	const float a1 = float((int)corner + 3) * 0.5f * Math::RMLUI_PI;
-
 	if (R == 0)
 	{
 		DrawPointPoint(pos_outer, pos_inner, color0, color1);
 	}
 	else if (r.x > 0 && r.y > 0)
 	{
-		DrawArcArc(pos_outer_circle_center, pos_inner_circle_center, R, r, a0, a1, color0, color1, GetNumPoints(R));
+		DrawArcArc(pos_outer_circle_center, pos_inner_circle_center, R, r, corner, color0, color1, num_points);
 	}
 	else
 	{
-		DrawArcPoint(pos_outer_circle_center, pos_inner, R, a0, a1, color0, color1, GetNumPoints(R));
+		DrawArcPoint(pos_outer_circle_center, pos_inner, R, corner, color0, color1, num_points);
 	}
 }
 
 void GeometryBackgroundBorder::DrawPointPoint(Vector2f pos_outer, Vector2f pos_inner, ColourbPremultiplied color0, ColourbPremultiplied color1)
 {
 	const bool different_color = (color0 != color1);
-
-	vertices.reserve((int)vertices.size() + (different_color ? 4 : 2));
 
 	DrawPoint(pos_inner, color0);
 	DrawPoint(pos_outer, color0);
@@ -275,10 +307,10 @@ void GeometryBackgroundBorder::DrawPointPoint(Vector2f pos_outer, Vector2f pos_i
 	}
 }
 
-void GeometryBackgroundBorder::DrawArcArc(Vector2f pos_outer_center, Vector2f pos_inner_center, float R, Vector2f r, float a0, float a1,
+void GeometryBackgroundBorder::DrawArcArc(Vector2f pos_outer_center, Vector2f pos_inner_center, float R, Vector2f r, Corner corner,
 	ColourbPremultiplied color0, ColourbPremultiplied color1, int num_points)
 {
-	RMLUI_ASSERT(num_points >= 2 && R > 0 && r.x > 0 && r.y > 0);
+	RMLUI_ASSERT(num_points >= 3 && R > 0 && r.x > 0 && r.y > 0);
 
 	const int num_triangles = 2 * (num_points - 1);
 
@@ -288,13 +320,13 @@ void GeometryBackgroundBorder::DrawArcArc(Vector2f pos_outer_center, Vector2f po
 	vertices.resize(offset_vertices + 2 * num_points);
 	indices.resize(offset_indices + 3 * num_triangles);
 
+	const ArcSample* samples = GetArcSamples(corner, num_points);
+	const bool uniform = (color0 == color1);
 	for (int i = 0; i < num_points; i++)
 	{
-		const float t = float(i) / float(num_points - 1);
-
-		const float a = Math::Lerp(t, a0, a1);
-		const ColourbPremultiplied color = Math::RoundedLerp(t, color0, color1);
-		const Vector2f unit_vector(Math::Cos(a), Math::Sin(a));
+		const ArcSample sample = samples ? samples[i] : SampleArc(corner, num_points, i);
+		const ColourbPremultiplied color = uniform ? color0 : Math::RoundedLerp(sample.t, color0, color1);
+		const Vector2f unit_vector = sample.direction;
 
 		vertices[offset_vertices + 2 * i].position = unit_vector * r + pos_inner_center;
 		vertices[offset_vertices + 2 * i].colour = color;
@@ -314,17 +346,15 @@ void GeometryBackgroundBorder::DrawArcArc(Vector2f pos_outer_center, Vector2f po
 	}
 }
 
-void GeometryBackgroundBorder::DrawArcPoint(Vector2f pos_center, Vector2f pos_inner, float R, float a0, float a1, ColourbPremultiplied color0,
+void GeometryBackgroundBorder::DrawArcPoint(Vector2f pos_center, Vector2f pos_inner, float R, Corner corner, ColourbPremultiplied color0,
 	ColourbPremultiplied color1, int num_points)
 {
-	RMLUI_ASSERT(R > 0 && num_points >= 2);
+	RMLUI_ASSERT(R > 0 && num_points >= 3);
 
 	const int offset_vertices = (int)vertices.size();
-	vertices.reserve(offset_vertices + num_points + 2);
-
 	// Generate the vertices. We could also split the arc mid-way to create a sharp color transition.
 	DrawPoint(pos_inner, color0);
-	DrawArc(pos_center, Vector2f(R), a0, a1, color0, color1, num_points);
+	DrawArc(pos_center, Vector2f(R), corner, color0, color1, num_points);
 	DrawPoint(pos_inner, color1);
 
 	RMLUI_ASSERT((int)vertices.size() - offset_vertices == num_points + 2);
@@ -369,11 +399,6 @@ void GeometryBackgroundBorder::FillEdge(int index_next_corner)
 	indices[offset_indices + 3] = num_vertices - 1;
 	indices[offset_indices + 4] = index_next_corner;
 	indices[offset_indices + 5] = index_next_corner + 1;
-}
-
-int GeometryBackgroundBorder::GetNumPoints(float R) const
-{
-	return Math::Clamp(3 + Math::RoundToInteger(R / 6.f), 2, 100);
 }
 
 } // namespace Rml

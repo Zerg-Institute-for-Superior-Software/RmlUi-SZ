@@ -31,6 +31,8 @@ struct BorderMetrics {
 	// The inner radii is effectively the (signed) distance from the circle center to the inner edge.
 	// They can also be zero or negative, in which case a sharp corner should be drawn instead of an arc.
 	CornerSizes2 inner_radii;
+	// Outer arc sample count per corner. Zero indicates a sharp corner.
+	Array<int, 4> arc_points;
 };
 
 class GeometryBackgroundBorder {
@@ -50,7 +52,7 @@ public:
 	void DrawBackground(const BorderMetrics& metrics, ColourbPremultiplied color);
 
 	/// Generate geometry for the border, defined by the intersection of the outer and inner areas of the border metrics.
-	void DrawBorder(const BorderMetrics& metrics, EdgeSizes edge_sizes, const ColourbPremultiplied border_colors[4]);
+	void DrawBorder(const BorderMetrics& metrics, const bool draw_edge[4], const ColourbPremultiplied border_colors[4]);
 
 private:
 	enum Edge { TOP, RIGHT, BOTTOM, LEFT };
@@ -60,14 +62,14 @@ private:
 	// All draw operations place vertices in clockwise order.
 
 	// Draw the corner, delegate to the specific corner shape drawing function.
-	void DrawBackgroundCorner(Corner corner, Vector2f pos_inner, Vector2f pos_circle_center, float R, Vector2f r, ColourbPremultiplied color);
+	void DrawBackgroundCorner(Corner corner, Vector2f pos_inner, Vector2f pos_circle_center, int num_points, Vector2f r, ColourbPremultiplied color);
 
 	// Add a single point.
 	void DrawPoint(Vector2f pos, ColourbPremultiplied color);
 
-	// Draw an arc by placing vertices along the ellipse formed by the two-axis radius r, spaced evenly between angles a0,a1 (inclusive). Colors are
+	// Draw an arc by placing vertices along the ellipse formed by the two-axis radius r, spaced evenly across the corner. Colors are
 	// interpolated.
-	void DrawArc(Vector2f pos_center, Vector2f r, float a0, float a1, ColourbPremultiplied color0, ColourbPremultiplied color1, int num_points);
+	void DrawArc(Vector2f pos_center, Vector2f r, Corner corner, ColourbPremultiplied color0, ColourbPremultiplied color1, int num_points);
 
 	// Generates triangles by connecting the added vertices.
 	void FillBackground(int index_start);
@@ -83,25 +85,22 @@ private:
 
 	// Draw the corner, delegate to the specific corner shape drawing function.
 	void DrawBorderCorner(Corner corner, Vector2f pos_outer, Vector2f pos_inner, Vector2f pos_outer_circle_center, Vector2f pos_inner_circle_center,
-		float R, Vector2f r, ColourbPremultiplied color0, ColourbPremultiplied color1);
+		float R, Vector2f r, int num_points, ColourbPremultiplied color0, ColourbPremultiplied color1);
 
 	// Draw a sharp border corner, ie. no border-radius. Does not produce any triangles.
 	void DrawPointPoint(Vector2f pos_outer, Vector2f pos_inner, ColourbPremultiplied color0, ColourbPremultiplied color1);
 
 	// Draw an arc along the outer edge (radius R), and an arc along the inner edge (two-axis radius r),
-	// spaced evenly between angles a0,a1 (inclusive). Connect them by triangles. Colors are interpolated.
-	void DrawArcArc(Vector2f pos_outer_center, Vector2f pos_inner_center, float R, Vector2f r, float a0, float a1, ColourbPremultiplied color0,
+	// spaced evenly across the corner. Connect them by triangles. Colors are interpolated.
+	void DrawArcArc(Vector2f pos_outer_center, Vector2f pos_inner_center, float R, Vector2f r, Corner corner, ColourbPremultiplied color0,
 		ColourbPremultiplied color1, int num_points);
 
 	// Draw an arc along the outer edge, and connect them by triangles to a point on the inner edge.
-	void DrawArcPoint(Vector2f pos_center, Vector2f pos_inner, float R, float a0, float a1, ColourbPremultiplied color0, ColourbPremultiplied color1,
+	void DrawArcPoint(Vector2f pos_center, Vector2f pos_inner, float R, Corner corner, ColourbPremultiplied color0, ColourbPremultiplied color1,
 		int num_points);
 
 	// Add triangles between the previous corner to another one specified by the index (possibly yet-to-be-drawn).
 	void FillEdge(int index_next_corner);
-
-	// -- Tools --
-	int GetNumPoints(float R) const;
 
 	Vector<Vertex>& vertices;
 	Vector<int>& indices;
