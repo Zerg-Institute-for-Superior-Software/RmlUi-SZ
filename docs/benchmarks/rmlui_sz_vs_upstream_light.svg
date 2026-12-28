@@ -6,14 +6,14 @@
   </defs>
   <rect x="0.5" y="0.5" width="919" height="1181" rx="12" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
   <text x="28" y="36" fill="#1f2328" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700">RmlUi-SZ vs. Upstream RmlUi — Performance Benchmarks</text>
-  <text x="28" y="57" fill="#57606a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12">RmlUi-SZ (6395e7e3cd) vs upstream/master (c77e89e5b3) · Windows · MSVC x64 · Release · 13th Gen Intel(R) Core(TM) i7-13700H</text>
+  <text x="28" y="57" fill="#57606a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12">RmlUi-SZ (e669ab3f9b) vs upstream/master (c77e89e5b3) · Windows · MSVC x64 · Release · 13th Gen Intel(R) Core(TM) i7-13700H</text>
   <rect x="28.0" y="74" width="207.0" height="64" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
   <text x="42.0" y="93" fill="#57606a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="0.6">GEOMEAN SPEEDUP</text>
-  <text x="42.0" y="116" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="18" font-weight="700">1.92×</text>
+  <text x="42.0" y="116" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="18" font-weight="700">1.95×</text>
   <text x="42.0" y="130" fill="#57606a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5">across 28 hot-path benchmarks</text>
   <rect x="247.0" y="74" width="207.0" height="64" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
   <text x="261.0" y="93" fill="#57606a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="0.6">PEAK SPEEDUP</text>
-  <text x="261.0" y="116" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="18" font-weight="700">22.3×</text>
+  <text x="261.0" y="116" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="18" font-weight="700">26.1×</text>
   <text x="261.0" y="130" fill="#57606a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5">text_wrap_break_word</text>
   <rect x="466.0" y="74" width="207.0" height="64" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
   <text x="480.0" y="93" fill="#57606a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="0.6">WIN / PARITY / SLOWER</text>
@@ -42,129 +42,129 @@
   <rect x="28" y="186.0" width="864" height="22" rx="4" fill="#f6f8fa" opacity="0.85"/>
   <text x="36" y="201.0" fill="#0969da" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.4">RML &amp; RCSS PARSING</text>
   <text x="36" y="226.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">rml_get_inner_rml_serialize</text>
-  <rect x="301.5" y="215.0" width="85.5" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
-  <text x="730" y="226.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">2.31×</text>
-  <text x="892" y="226.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">39.90 µs vs 92.00 µs</text>
+  <rect x="301.5" y="215.0" width="76.4" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
+  <text x="730" y="226.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">2.11×</text>
+  <text x="892" y="226.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">28.05 µs vs 59.20 µs</text>
   <text x="36" y="252.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">rcss_parse_stylesheet_256</text>
-  <rect x="301.5" y="241.0" width="25.3" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="252.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.28×</text>
-  <text x="892" y="252.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">3.24 ms vs 4.14 ms</text>
+  <rect x="301.5" y="241.0" width="27.0" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="252.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.30×</text>
+  <text x="892" y="252.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">2.15 ms vs 2.80 ms</text>
   <text x="36" y="278.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">rml_set_inner_rml_100</text>
-  <rect x="301.5" y="267.0" width="19.2" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="278.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.21×</text>
-  <text x="892" y="278.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">751.5 µs vs 907.0 µs</text>
+  <rect x="301.5" y="267.0" width="20.3" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="278.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.22×</text>
+  <text x="892" y="278.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">453.1 µs vs 552.5 µs</text>
   <text x="36" y="304.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">rml_load_document_medium</text>
-  <rect x="301.5" y="293.0" width="16.1" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="304.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.17×</text>
-  <text x="892" y="304.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">554.5 µs vs 649.1 µs</text>
+  <rect x="301.5" y="293.0" width="18.4" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="304.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.20×</text>
+  <text x="892" y="304.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">334.4 µs vs 400.4 µs</text>
   <rect x="28" y="322.0" width="864" height="22" rx="4" fill="#f6f8fa" opacity="0.85"/>
   <text x="36" y="337.0" fill="#0969da" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.4">SELECTORS &amp; PROPERTY CASCADE</text>
-  <text x="36" y="362.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">dom_lookup_class_500</text>
-  <rect x="301.5" y="351.0" width="59.9" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="362.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.80×</text>
-  <text x="892" y="362.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">16.35 µs vs 29.35 µs</text>
-  <text x="36" y="388.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">selector_class_toggle_500</text>
-  <rect x="301.5" y="377.0" width="47.0" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="388.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.58×</text>
-  <text x="892" y="388.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">474.4 µs vs 751.5 µs</text>
-  <text x="36" y="414.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">selector_pseudo_toggle_500</text>
-  <rect x="301.5" y="403.0" width="37.1" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="414.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.44×</text>
-  <text x="892" y="414.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">437.5 µs vs 628.5 µs</text>
-  <text x="36" y="440.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">custom_prop_var_cascade</text>
-  <rect x="301.5" y="429.0" width="27.6" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="440.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.31×</text>
-  <text x="892" y="440.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">389.2 µs vs 510.0 µs</text>
-  <text x="36" y="466.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">selector_query_all_500</text>
-  <rect x="301.5" y="455.0" width="25.5" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="466.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.28×</text>
-  <text x="892" y="466.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">22.45 µs vs 28.80 µs</text>
+  <text x="36" y="362.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">selector_query_all_500</text>
+  <rect x="301.5" y="351.0" width="58.6" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="362.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.77×</text>
+  <text x="892" y="362.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">12.55 µs vs 22.25 µs</text>
+  <text x="36" y="388.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">dom_lookup_class_500</text>
+  <rect x="301.5" y="377.0" width="55.6" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="388.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.72×</text>
+  <text x="892" y="388.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">10.25 µs vs 17.65 µs</text>
+  <text x="36" y="414.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">selector_class_toggle_500</text>
+  <rect x="301.5" y="403.0" width="51.9" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="414.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.66×</text>
+  <text x="892" y="414.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">272.9 µs vs 453.3 µs</text>
+  <text x="36" y="440.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">selector_pseudo_toggle_500</text>
+  <rect x="301.5" y="429.0" width="51.5" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="440.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.65×</text>
+  <text x="892" y="440.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">256.9 µs vs 424.9 µs</text>
+  <text x="36" y="466.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">custom_prop_var_cascade</text>
+  <rect x="301.5" y="455.0" width="27.2" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="466.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.30×</text>
+  <text x="892" y="466.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">234.3 µs vs 305.6 µs</text>
   <text x="36" y="492.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">selector_attr_token_500</text>
-  <rect x="301.5" y="481.0" width="15.6" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="492.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.17×</text>
-  <text x="892" y="492.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">26.95 µs vs 31.40 µs</text>
+  <rect x="301.5" y="481.0" width="24.0" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="492.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.26×</text>
+  <text x="892" y="492.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">15.90 µs vs 20.10 µs</text>
   <rect x="28" y="510.0" width="864" height="22" rx="4" fill="#f6f8fa" opacity="0.85"/>
   <text x="36" y="525.0" fill="#0969da" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.4">BLOCK, FLEX &amp; TABLE LAYOUT</text>
   <text x="36" y="550.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">layout_flexbox_nested_deep</text>
-  <rect x="301.5" y="539.0" width="308.3" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
-  <text x="730" y="550.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">20.4×</text>
-  <text x="892" y="550.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">363.1 µs vs 7.39 ms</text>
+  <rect x="301.5" y="539.0" width="302.6" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
+  <text x="730" y="550.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">19.3×</text>
+  <text x="892" y="550.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">226.3 µs vs 4.36 ms</text>
   <text x="36" y="576.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">layout_flexbox_grid_120</text>
-  <rect x="301.5" y="565.0" width="80.8" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
-  <text x="730" y="576.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">2.20×</text>
-  <text x="892" y="576.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">429.6 µs vs 946.2 µs</text>
-  <text x="36" y="602.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">layout_table_64x6</text>
-  <rect x="301.5" y="591.0" width="30.1" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="602.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.34×</text>
-  <text x="892" y="602.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">711.4 µs vs 954.2 µs</text>
+  <rect x="301.5" y="565.0" width="88.4" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
+  <text x="730" y="576.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">2.37×</text>
+  <text x="892" y="576.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">270.4 µs vs 642.0 µs</text>
+  <text x="36" y="602.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">layout_partial_dirty_leaf</text>
+  <rect x="301.5" y="591.0" width="43.2" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="602.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.53×</text>
+  <text x="892" y="602.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">277.3 µs vs 423.1 µs</text>
   <text x="36" y="628.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">layout_block_inline_doc</text>
-  <rect x="301.5" y="617.0" width="28.3" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="628.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.32×</text>
-  <text x="892" y="628.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">184.8 µs vs 243.6 µs</text>
-  <text x="36" y="654.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">layout_partial_dirty_leaf</text>
-  <rect x="301.5" y="643.0" width="26.1" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="654.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.29×</text>
-  <text x="892" y="654.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">456.9 µs vs 589.4 µs</text>
+  <rect x="301.5" y="617.0" width="32.4" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="628.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.37×</text>
+  <text x="892" y="628.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">114.8 µs vs 157.6 µs</text>
+  <text x="36" y="654.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">layout_table_64x6</text>
+  <rect x="301.5" y="643.0" width="32.4" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="654.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.37×</text>
+  <text x="892" y="654.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">447.6 µs vs 614.4 µs</text>
   <rect x="28" y="672.0" width="864" height="22" rx="4" fill="#f6f8fa" opacity="0.85"/>
   <text x="36" y="687.0" fill="#0969da" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.4">TEXT WRAPPING &amp; GEOMETRY</text>
   <text x="36" y="712.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">text_wrap_break_word</text>
-  <rect x="301.5" y="701.0" width="317.6" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
-  <text x="730" y="712.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">22.3×</text>
-  <text x="892" y="712.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">1.80 ms vs 40.20 ms</text>
+  <rect x="301.5" y="701.0" width="333.7" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
+  <text x="730" y="712.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">26.1×</text>
+  <text x="892" y="712.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">1.15 ms vs 30.06 ms</text>
   <text x="36" y="738.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">text_wrap_break_all</text>
-  <rect x="301.5" y="727.0" width="146.3" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
-  <text x="730" y="738.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">4.18×</text>
-  <text x="892" y="738.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">130.2 µs vs 544.0 µs</text>
+  <rect x="301.5" y="727.0" width="159.6" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
+  <text x="730" y="738.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">4.76×</text>
+  <text x="892" y="738.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">69.65 µs vs 331.4 µs</text>
   <text x="36" y="764.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">text_utf8_transform_1k</text>
-  <rect x="301.5" y="753.0" width="53.9" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="764.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.69×</text>
-  <text x="892" y="764.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">50.40 µs vs 85.40 µs</text>
+  <rect x="301.5" y="753.0" width="48.4" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="764.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.60×</text>
+  <text x="892" y="764.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">32.85 µs vs 52.70 µs</text>
   <rect x="28" y="782.0" width="864" height="22" rx="4" fill="#f6f8fa" opacity="0.85"/>
   <text x="36" y="797.0" fill="#0969da" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.4">DATA BINDING &amp; EXPRESSIONS</text>
-  <text x="36" y="822.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">databind_list_update_200</text>
-  <rect x="301.5" y="811.0" width="22.3" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="822.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.24×</text>
-  <text x="892" y="822.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">968.0 µs vs 1.20 ms</text>
+  <text x="36" y="822.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">databind_expr_eval_100</text>
+  <rect x="301.5" y="811.0" width="23.9" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="822.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.26×</text>
+  <text x="892" y="822.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">140.4 µs vs 177.4 µs</text>
   <text x="36" y="848.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">databind_list_rebuild_200</text>
-  <rect x="301.5" y="837.0" width="22.1" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="848.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.24×</text>
-  <text x="892" y="848.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">1.13 ms vs 1.40 ms</text>
-  <text x="36" y="874.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">databind_expr_eval_100</text>
-  <rect x="301.5" y="863.0" width="10.6" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="874.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.11×</text>
-  <text x="892" y="874.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">270.2 µs vs 299.9 µs</text>
+  <rect x="301.5" y="837.0" width="23.2" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="848.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.26×</text>
+  <text x="892" y="848.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">839.0 µs vs 1.05 ms</text>
+  <text x="36" y="874.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">databind_list_update_200</text>
+  <rect x="301.5" y="863.0" width="18.4" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="874.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.20×</text>
+  <text x="892" y="874.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">614.1 µs vs 735.1 µs</text>
   <rect x="28" y="892.0" width="864" height="22" rx="4" fill="#f6f8fa" opacity="0.85"/>
   <text x="36" y="907.0" fill="#0969da" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.4">GEOMETRY &amp; FRAME RENDER</text>
   <text x="36" y="932.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">mesh_rounded_box_100</text>
-  <rect x="301.5" y="921.0" width="125.1" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
-  <text x="730" y="932.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">3.40×</text>
-  <text x="892" y="932.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">53.75 µs vs 182.6 µs</text>
-  <text x="36" y="958.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">render_scroll_viewport_300</text>
-  <rect x="301.5" y="947.0" width="86.2" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
-  <text x="730" y="958.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">2.32×</text>
-  <text x="892" y="958.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">64.60 µs vs 150.1 µs</text>
-  <text x="36" y="984.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">mesh_rounded_append_100</text>
-  <rect x="301.5" y="973.0" width="83.9" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
-  <text x="730" y="984.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">2.27×</text>
-  <text x="892" y="984.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">63.05 µs vs 143.2 µs</text>
-  <text x="36" y="1010.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">render_steady_frame_500</text>
-  <rect x="301.5" y="999.0" width="65.0" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="1010.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.89×</text>
-  <text x="892" y="1010.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">89.80 µs vs 169.6 µs</text>
-  <text x="36" y="1036.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">render_rounded_borders_100</text>
-  <rect x="301.5" y="1025.0" width="52.0" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="1036.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.66×</text>
-  <text x="892" y="1036.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">303.9 µs vs 505.4 µs</text>
+  <rect x="301.5" y="921.0" width="114.6" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
+  <text x="730" y="932.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">3.06×</text>
+  <text x="892" y="932.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">35.55 µs vs 109.0 µs</text>
+  <text x="36" y="958.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">mesh_rounded_append_100</text>
+  <rect x="301.5" y="947.0" width="77.8" height="15.0" rx="3.5" fill="url(#gradWinHi)"/>
+  <text x="730" y="958.5" text-anchor="end" fill="#057a85" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">2.14×</text>
+  <text x="892" y="958.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">40.10 µs vs 85.75 µs</text>
+  <text x="36" y="984.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">render_scroll_viewport_300</text>
+  <rect x="301.5" y="973.0" width="66.3" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="984.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.91×</text>
+  <text x="892" y="984.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">46.80 µs vs 89.50 µs</text>
+  <text x="36" y="1010.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">render_rounded_borders_100</text>
+  <rect x="301.5" y="999.0" width="50.7" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="1010.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.64×</text>
+  <text x="892" y="1010.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">180.7 µs vs 296.8 µs</text>
+  <text x="36" y="1036.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">render_steady_frame_500</text>
+  <rect x="301.5" y="1025.0" width="49.3" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="1036.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.62×</text>
+  <text x="892" y="1036.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">62.55 µs vs 101.3 µs</text>
   <rect x="28" y="1054.0" width="864" height="22" rx="4" fill="#f6f8fa" opacity="0.85"/>
   <text x="36" y="1069.0" fill="#0969da" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.4">ANIMATION &amp; CORE</text>
   <text x="36" y="1094.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">anim_transform_step_100</text>
-  <rect x="301.5" y="1083.0" width="29.5" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="1094.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.33×</text>
-  <text x="892" y="1094.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">180.6 µs vs 240.9 µs</text>
+  <rect x="301.5" y="1083.0" width="27.9" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="1094.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.31×</text>
+  <text x="892" y="1094.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">107.2 µs vs 140.7 µs</text>
   <text x="36" y="1120.5" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">core_string_utf8_ops</text>
-  <rect x="301.5" y="1109.0" width="24.7" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
-  <text x="730" y="1120.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.27×</text>
-  <text x="892" y="1120.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">1.10 µs vs 1.40 µs</text>
+  <rect x="301.5" y="1109.0" width="12.0" height="15.0" rx="3.5" fill="url(#gradWinLo)"/>
+  <text x="730" y="1120.5" text-anchor="end" fill="#1a7f37" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700">1.12×</text>
+  <text x="892" y="1120.5" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11">800 ns vs 900 ns</text>
   <line x1="28" y1="1136" x2="892" y2="1136" stroke="#eaeef2" stroke-width="1"/>
   <text x="28" y="1160" fill="#57606a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5">Log₂ scale (1× = upstream, &gt;1× = RmlUi-SZ faster; median p50, 24 ABBA rounds) · 2026-12-28</text>
   <text x="892" y="1160" text-anchor="end" fill="#57606a" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10.5">Reproduce: python Tests/bench/compare_upstream.py</text>
