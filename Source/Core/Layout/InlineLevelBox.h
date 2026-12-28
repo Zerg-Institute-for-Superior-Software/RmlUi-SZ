@@ -3,6 +3,7 @@
 #include "../../../Include/RmlUi/Core/Box.h"
 #include "../../../Include/RmlUi/Core/StyleTypes.h"
 #include "InlineTypes.h"
+#include "LayoutList.h"
 
 namespace Rml {
 
@@ -109,7 +110,7 @@ private:
 	ElementText* GetTextElement();
 
 	Vector2f element_offset;
-	StringList fragments;
+	LayoutList<String> fragments;
 };
 
 } // namespace Rml

@@ -2,6 +2,7 @@
 
 #include "../../../Include/RmlUi/Core/Box.h"
 #include "InlineLevelBox.h"
+#include "LayoutList.h"
 
 namespace Rml {
 
@@ -18,7 +19,7 @@ protected:
 	void GetStrut(float& out_total_height_above, float& out_total_depth_below) const;
 
 private:
-	using InlineLevelBoxList = Vector<UniquePtr<InlineLevelBox>>;
+	using InlineLevelBoxList = LayoutList<UniquePtr<InlineLevelBox>>;
 
 	// @performance Use first_child, next_sibling instead to build the tree?
 	InlineLevelBoxList children;

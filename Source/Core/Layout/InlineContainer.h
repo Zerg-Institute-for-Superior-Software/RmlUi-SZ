@@ -4,6 +4,7 @@
 #include "../../../Include/RmlUi/Core/Types.h"
 #include "InlineBox.h"
 #include "LayoutBox.h"
+#include "LayoutList.h"
 
 namespace Rml {
 
@@ -62,7 +63,7 @@ public:
 	String DebugDumpTree(int depth) const override;
 
 private:
-	using LineBoxList = Vector<UniquePtr<LineBox>>;
+	using LineBoxList = LayoutList<UniquePtr<LineBox>>;
 
 	LineBox* EnsureOpenLineBox();
 	LineBox* GetOpenLineBox() const;

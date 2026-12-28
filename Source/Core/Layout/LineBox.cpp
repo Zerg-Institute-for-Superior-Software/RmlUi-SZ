@@ -138,7 +138,7 @@ UniquePtr<LineBox> LineBox::SplitLine(bool split_all_open_boxes)
 
 	// Make a new line with the open fragments.
 	auto new_line = MakeUnique<LineBox>();
-	new_line->fragments.resize(num_open_fragments);
+	new_line->fragments.resize_from_empty(num_open_fragments);
 
 	// Copy all open fragments to the next line. Do it in reverse order of iteration, since we iterate from back to front.
 	FragmentIndex new_index = num_open_fragments;

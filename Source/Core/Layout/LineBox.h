@@ -2,6 +2,7 @@
 
 #include "../../../Include/RmlUi/Core/StyleTypes.h"
 #include "InlineTypes.h"
+#include "LayoutList.h"
 
 namespace Rml {
 
@@ -112,7 +113,7 @@ private:
 		float max_ascent = 0.f;
 		float max_descent = 0.f;
 	};
-	using FragmentList = Vector<Fragment>;
+	using FragmentList = LayoutList<Fragment>;
 
 	// Place an open fragment.
 	void CloseFragment(Fragment& open_fragment, float right_inner_edge_position);

@@ -2,6 +2,7 @@
 
 #include "../../../Include/RmlUi/Core/Types.h"
 #include "ContainerBox.h"
+#include "LayoutList.h"
 
 namespace Rml {
 
@@ -128,7 +129,7 @@ private:
 	// Debug dump layout tree.
 	String DebugDumpTree(int depth) const override;
 
-	using LayoutBoxList = Vector<UniquePtr<LayoutBox>>;
+	using LayoutBoxList = LayoutList<UniquePtr<LayoutBox>>;
 	struct QueuedFloat {
 		Element* element;
 		Vector2f visible_overflow_size;

@@ -277,6 +277,49 @@ TEST_CASE("Layout.ScrollableOverflow.ChildMarginTriggersScrollbar")
 	TestsShell::ShutdownShell();
 }
 
+TEST_CASE("Layout.InlineFragments.Reflow")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(
+		<rml><head><style>
+			body { font-family: LatoLatin; font-size: 16px; width: 500px; }
+			div { display: block; }
+			.tag { display: inline-block; width: 30px; }
+		</style></head><body>
+			<div id="row"><span><span id="label">one two three four five six seven eight nine ten</span></span><span class="tag">tag</span></div>
+			<div id="next">after</div>
+		</body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	Element* row = document->GetElementById("row");
+	Element* label = document->GetElementById("label");
+	Element* next = document->GetElementById("next");
+	REQUIRE(row);
+	REQUIRE(label);
+	REQUIRE(next);
+	auto* text = rmlui_dynamic_cast<ElementText*>(label->GetFirstChild());
+	REQUIRE(text);
+	context->Update();
+	REQUIRE(text->GetLines().size() == 1);
+	const float start_position = next->GetAbsoluteOffset().y;
+
+	row->SetProperty("width", "48px");
+	context->Update();
+	REQUIRE(text->GetLines().size() > 4);
+	CHECK(text->GetLines().front().text == "one");
+	CHECK(text->GetLines().back().text == "ten");
+	CHECK(next->GetAbsoluteOffset().y > start_position);
+
+	row->RemoveProperty("width");
+	context->Update();
+	REQUIRE(text->GetLines().size() == 1);
+	CHECK(text->GetLines().front().text == text->GetText());
+	CHECK(next->GetAbsoluteOffset().y == start_position);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 TEST_CASE("Layout.WordBreak.AsciiAndMultibyteUtf8")
 {
 	Context* context = TestsShell::GetContext();
