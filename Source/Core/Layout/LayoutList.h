@@ -44,7 +44,8 @@ public:
 	{
 		RMLUI_ASSERT(empty());
 		if (count == 1)
-			single.emplace();
+			// Clang with libstdc++ can cache a false default-constructibility result for nested types.
+			single.emplace(T{});
 		else
 			multiple.resize(count);
 	}

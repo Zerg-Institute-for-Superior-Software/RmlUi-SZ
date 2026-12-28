@@ -9,6 +9,32 @@
 
 using namespace Rml;
 
+TEST_CASE("layout.single_inline_fragment_across_line_break")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(
+		<rml><body style="font-family: LatoLatin; width: 300px;">
+			<span id="split">first<br/>second</span>
+		</body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	context->Update();
+
+	Element* span = document->GetElementById("split");
+	REQUIRE(span);
+	REQUIRE(span->GetNumBoxes() == 2);
+	Vector2f offset;
+	const Box& second = span->GetBox(1, offset);
+	CHECK(offset.y > 0.f);
+	CHECK(second.GetSize().x > 0.f);
+
+	span->SetInnerRML("one line");
+	context->Update();
+	CHECK(span->GetNumBoxes() == 1);
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 static const String document_layout_rml = R"(
 <rml>
 <head>
