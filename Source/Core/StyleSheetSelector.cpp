@@ -32,10 +32,7 @@ bool operator<(const AttributeSelector& a, const AttributeSelector& b)
 
 bool operator==(const StructuralSelector& a, const StructuralSelector& b)
 {
-	// Currently sub-selectors (selector_tree) are only superficially compared. This mainly has the consequence that selectors with a sub-selector
-	// which are instantiated separately will never compare equal, even if they have the exact same sub-selector expression. This further results in
-	// such selectors not being de-duplicated. This should not lead to any functional differences but leads to potentially missed memory/performance
-	// optimizations. E.g. 'div a, div b' will combine the two div nodes, while ':not(div) a, :not(div) b' will not combine the two not-div nodes.
+	// Cached sub-selectors can share identity. Separately parsed trees remain distinct, even if equivalent.
 	return a.type == b.type && a.a == b.a && a.b == b.b && a.selector_tree == b.selector_tree;
 }
 bool operator<(const StructuralSelector& a, const StructuralSelector& b)

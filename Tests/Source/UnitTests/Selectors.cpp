@@ -591,6 +591,40 @@ TEST_CASE("Selectors.placeholder")
 	TestsShell::ShutdownShell();
 }
 
+TEST_CASE("Selectors.shared_negation")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(
+		<rml><head><style>
+			div { color: #000; }
+			.row > div:not(.disabled) { color: #f00; }
+			.row > div:not(.disabled) { color: #0f0; }
+			.active > div:not(.disabled) { color: #00f; }
+		</style></head><body><section class="row"><div id="a"/><div id="b" class="disabled"/></section></body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	Element* a = document->GetElementById("a");
+	Element* b = document->GetElementById("b");
+	REQUIRE(a);
+	REQUIRE(b);
+	context->Update();
+	CHECK(a->GetProperty<String>("color") == "#00ff00");
+	CHECK(b->GetProperty<String>("color") == "#000000");
+	CHECK(document->QuerySelector("div:not(.disabled)") == a);
+	Factory::ClearStyleSheetCache();
+	a->GetParentNode()->SetClass("active", true);
+	a->SetClass("disabled", true);
+	b->SetClass("disabled", false);
+	context->Update();
+	CHECK(a->GetProperty<String>("color") == "#000000");
+	CHECK(b->GetProperty<String>("color") == "#0000ff");
+	CHECK(document->QuerySelector("div:not(.disabled)") == b);
+	CHECK(document->QuerySelector("div:not(:not(.disabled))") == a);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 TEST_CASE("Selectors.attribute_token_changes")
 {
 	Context* context = TestsShell::GetContext();

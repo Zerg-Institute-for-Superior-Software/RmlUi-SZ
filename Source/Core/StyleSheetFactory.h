@@ -30,8 +30,8 @@ public:
 	/// Clear the style sheet cache.
 	static void ClearStyleSheetCache();
 
-	/// Parse a DOM query or reuse its immutable selector tree.
-	static SharedPtr<const SelectorTree> GetQuerySelectorTree(const String& selectors);
+	/// Parse a DOM query or nested selector, propagating syntax errors to the enclosing query.
+	static SharedPtr<const SelectorTree> GetQuerySelectorTree(const String& selectors, bool* parse_error = nullptr);
 
 	/// Returns one of the available node selectors.
 	/// @param name[in] The name of the desired selector.

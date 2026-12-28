@@ -76,7 +76,7 @@ void StyleSheetFactory::ClearStyleSheetCache()
 	instance->query_cache = {};
 }
 
-SharedPtr<const SelectorTree> StyleSheetFactory::GetQuerySelectorTree(const String& selectors)
+SharedPtr<const SelectorTree> StyleSheetFactory::GetQuerySelectorTree(const String& selectors, bool* outer_parse_error)
 {
 	// Only retain short, successfully parsed queries. A collision costs a reparse, never
 	// a false match. The tree contains no element pointers and can be used with any scope.
@@ -93,6 +93,8 @@ SharedPtr<const SelectorTree> StyleSheetFactory::GetQuerySelectorTree(const Stri
 	tree->root = MakeUnique<StyleSheetNode>();
 	bool parse_error = false;
 	tree->leafs = StyleSheetParser::ConstructNodes(*tree->root, selectors, &parse_error);
+	if (parse_error && outer_parse_error)
+		*outer_parse_error = true;
 	if (entry && !parse_error && !tree->leafs.empty())
 		*entry = {selectors, tree};
 	return tree;
@@ -146,9 +148,7 @@ StructuralSelector StyleSheetFactory::GetSelector(const String& name, bool* pars
 
 		if (selector_type == StructuralSelectorType::Not)
 		{
-			auto list = MakeShared<SelectorTree>();
-			list->root = MakeUnique<StyleSheetNode>();
-			list->leafs = StyleSheetParser::ConstructNodes(*list->root, parameters, parse_error);
+			auto list = GetQuerySelectorTree(parameters, parse_error);
 
 			int specificity = 0;
 			for (const StyleSheetNode* node : list->leafs)
