@@ -416,6 +416,22 @@ TEST_CASE("Layout.WordBreak.AsciiAndMultibyteUtf8")
 		const int width_a = GetFontEngineInterface()->GetStringWidth(font_handle, "a", shaping_ctx);
 		REQUIRE(width_a > 0);
 
+		// Check the returned width as well as the chosen boundary when the next glyph overflows.
+		const String prefix(18, 'm');
+		const int prefix_width = GetFontEngineInterface()->GetStringWidth(font_handle, prefix, shaping_ctx);
+		text_el->SetText(long_ascii);
+		String line;
+		int length = 0;
+		float width = 0;
+		CHECK_FALSE(text_el->GenerateLine(line, length, width, 0, float(prefix_width), 0, true, true, false));
+		CHECK(line == prefix);
+		CHECK(length == int(prefix.size()));
+		CHECK(width == float(prefix_width));
+		CHECK_FALSE(text_el->GenerateLine(line, length, width, 0, 0, 0, true, true, false));
+		CHECK(line == "m");
+		CHECK(length == 1);
+		CHECK(width == float(GetFontEngineInterface()->GetStringWidth(font_handle, "m", shaping_ctx)));
+
 		const String boundary_token = String("a") + "\xF0\x9F\x98\x80";
 		text_el->SetText(boundary_token);
 		utf8_box->SetProperty("width", CreateString("%dpx", width_a));

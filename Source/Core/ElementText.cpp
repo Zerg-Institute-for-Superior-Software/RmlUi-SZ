@@ -416,6 +416,7 @@ bool ElementText::GenerateLine(String& line, int& line_length, float& line_width
 					const bool plain_word = text_transform_property == TextTransform::None && !StringUtilities::IsWhitespace(*token_begin) &&
 						token.size() == source_size && token.compare(0, source_size, token_begin, source_size) == 0;
 					const char* last_measured_end = nullptr;
+					int fitting_width = 0;
 					int last_measured_width = 0;
 					auto BuildAndMeasure = [&](const char* probe_string_end) {
 						if (!plain_word)
@@ -454,7 +455,20 @@ bool ElementText::GenerateLine(String& line, int& line_length, float& line_width
 								overflow_from = probe_end;
 								break;
 							}
+							const bool first_probe = fits_until == token_begin;
 							fits_until = probe_end;
+							fitting_width = last_measured_width;
+							// The proportional estimate often lands exactly on the break.
+							// Check the next character before doubling and bisecting.
+							if (plain_word && first_probe)
+							{
+								const char* next = StringUtilities::SeekForwardUTF8(probe_end + 1, token_end);
+								if (next == token_end || BuildAndMeasure(next) > max_token_width)
+								{
+									overflow_from = next;
+									break;
+								}
+							}
 							const int64_t next_stride = stride * 2;
 							if (next_stride >= length)
 								break;
@@ -475,13 +489,17 @@ bool ElementText::GenerateLine(String& line, int& line_length, float& line_width
 									break;
 							}
 							if (BuildAndMeasure(probe_end) <= max_token_width)
+							{
 								fits_until = probe_end;
+								fitting_width = last_measured_width;
+							}
 							else
 								overflow_from = probe_end;
 						}
 					}
 
-					if (fits_until == token_begin)
+					const bool force_first = fits_until == token_begin;
+					if (force_first)
 					{
 						// Not even the first character of the token fits. Let it overflow onto the next line if we can.
 						if (allow_empty || !line.empty())
@@ -491,7 +509,9 @@ bool ElementText::GenerateLine(String& line, int& line_length, float& line_width
 						fits_until = StringUtilities::SeekForwardUTF8(token_begin + 1, token_end);
 					}
 
-					if (fits_until == last_measured_end)
+					if (plain_word && !force_first)
+						token_width = fitting_width;
+					else if (fits_until == last_measured_end)
 						token_width = last_measured_width;
 					else
 						token_width = BuildAndMeasure(fits_until);
@@ -513,7 +533,10 @@ bool ElementText::GenerateLine(String& line, int& line_length, float& line_width
 		}
 
 		// The token can fit on the end of the line, so add it onto the end and increment our width and length counters.
-		line += token;
+		if (line.empty() && token.size() > line.capacity() && (break_line || next_token_begin == string_end))
+			line = std::move(token);
+		else
+			line += token;
 		line_length += (int)(next_token_begin - token_begin);
 		line_width += token_width;
 
