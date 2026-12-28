@@ -141,6 +141,16 @@ struct FlexItem {
 	Element* element;
 	Box box;
 
+	// A height measurement lays out the contents. Keep only the data needed by the
+	// final placement step, never the temporary layout tree or data from a previous pass.
+	struct TextLayout {
+		const ElementText* text = nullptr;
+		Vector2f visible_overflow;
+		float baseline = 0.f;
+		bool has_baseline = false;
+	};
+	TextLayout measured;
+
 	// Filled during the build step.
 	Size main;
 	Size cross;
@@ -169,16 +179,11 @@ struct FlexItem {
 };
 
 struct FlexLine {
-	FlexLine(Vector<FlexItem>&& items) : items(std::move(items)) {}
-	Vector<FlexItem> items;
+	Span<FlexItem> items;
 	float accumulated_hypothetical_main_size = 0;
 	float cross_size = 0; // Excludes line spacing
 	float cross_spacing_a = 0, cross_spacing_b = 0;
 	float cross_offset = 0;
-};
-
-struct FlexLineContainer {
-	Vector<FlexLine> lines;
 };
 
 static void GetItemSizing(FlexItem::Size& destination, const ComputedAxisSize& computed_size, const float base_value, const bool direction_reverse)
@@ -227,17 +232,59 @@ static float GetInnerUsedCrossSize(const FlexItem& item)
 	return Math::Max(item.used_cross_size - item.cross.sum_edges, 0.f);
 }
 
-// Formats the element as a block box to determine its content height, memoized on the content width of the measure box.
-static float GetFormattedContentHeight(ContainerBox* parent_container, Element* element, const Box* measure_box)
+// When the only child is plain inline text, making the block height definite cannot
+// change the layout of that child. Nested boxes and scrollbars can depend on the height.
+static const ElementText* GetSimpleTextChild(Element* element)
 {
+	if (element->GetNumChildren(true) != 1)
+		return nullptr;
+	const auto& style = element->GetComputedValues();
+	if (style.overflow_x() != Style::Overflow::Visible || style.overflow_y() != Style::Overflow::Visible)
+		return nullptr;
+
+	Element* child = element->GetFirstChild();
+	if (!child || child->GetDisplay() != Style::Display::Inline || child->GetPosition() != Style::Position::Static ||
+		child->GetComputedValues().float_() != Style::Float::None)
+		return nullptr;
+	return rmlui_dynamic_cast<ElementText*>(child);
+}
+
+static bool CanReuseTextLayout(const FlexItem& item)
+{
+	if (!item.measured.text || item.element->GetBox() != item.box)
+		return false;
+	const ElementText* text = GetSimpleTextChild(item.element);
+	if (text != item.measured.text)
+		return false;
+
+	// A layout callback may have changed the text since it was measured. Only reuse
+	// an unmodified single line, otherwise let the normal formatter resolve it.
+	const auto& lines = text->GetLines();
+	return lines.size() == 1 && lines.front().text == text->GetText();
+}
+
+// Formats the element as a block box to determine its content height, memoized on the content width of the measure box.
+static float GetFormattedContentHeight(ContainerBox* parent_container, FlexItem& item, const Box* measure_box)
+{
+	Element* element = item.element;
 	const float content_width = (measure_box ? measure_box->GetSize().x : -1.f);
 	LayoutMeasureCache* measure_cache = LayoutMeasureCache::GetActiveCache();
 	float formatted_content_height = 0.f;
 	if (measure_cache && content_width >= 0.f && measure_cache->FindFormattedContentHeight(element, content_width, formatted_content_height))
 		return formatted_content_height;
 
-	FormattingContext::FormatIndependent(parent_container, element, measure_box, FormattingContextType::Block);
+	UniquePtr<LayoutBox> layout = FormattingContext::FormatIndependent(parent_container, element, measure_box, FormattingContextType::Block);
 	formatted_content_height = element->GetBox().GetSize().y;
+
+	if (measure_box && layout->GetType() == LayoutBox::Type::BlockContainer)
+	{
+		if (const ElementText* text = GetSimpleTextChild(element))
+		{
+			item.measured.text = text;
+			item.measured.visible_overflow = layout->GetVisibleOverflowSize();
+			item.measured.has_baseline = layout->GetBaselineOfLastLine(item.measured.baseline);
+		}
+	}
 
 	if (measure_cache && content_width >= 0.f)
 		measure_cache->StoreFormattedContentHeight(element, content_width, formatted_content_height);
@@ -393,8 +440,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 			if (initial_box_size.x < 0.f && flex_available_content_size.x >= 0.f)
 				format_box.SetContent(Vector2f(flex_available_content_size.x - item.cross.sum_edges, initial_box_size.y));
 
-			item.inner_flex_base_size =
-				GetFormattedContentHeight(flex_container_box, element, (format_box.GetSize().x >= 0 ? &format_box : nullptr));
+			item.inner_flex_base_size = GetFormattedContentHeight(flex_container_box, item, (format_box.GetSize().x >= 0 ? &format_box : nullptr));
 
 			// Apply the automatic block size as minimum size (§4.5). Strictly speaking, we should also apply this to
 			// the other branches in column mode (and inline min-content size in row mode). However, the formatting step
@@ -424,47 +470,40 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 		return false;
 	}
 
-	// -- Collect the items into lines --
-	FlexLineContainer container;
-
-	if (flex_single_line)
+	// The item vector is complete. Lines can refer to contiguous runs without moving items
+	// or allocating a second vector per line. Keep the common single line on the stack.
+	FlexLine single_line;
+	Vector<FlexLine> wrapped_lines;
+	size_t line_start = 0;
+	if (!flex_single_line)
 	{
-		container.lines.emplace_back(std::move(items));
+		float cursor = 0;
+		for (size_t i = 0; i < items.size(); i++)
+		{
+			cursor += items[i].hypothetical_main_size;
+			if (i > line_start && cursor > main_wrap_size)
+			{
+				wrapped_lines.push_back({{items.data() + line_start, i - line_start}});
+				line_start = i;
+				cursor = items[i].hypothetical_main_size;
+			}
+			cursor += main_gap_size;
+		}
+	}
+
+	Span<FlexLine> lines;
+	if (wrapped_lines.empty())
+	{
+		single_line.items = items;
+		lines = {&single_line, 1};
 	}
 	else
 	{
-		float cursor = 0;
-
-		Vector<FlexItem> line_items;
-
-		for (FlexItem& item : items)
-		{
-			cursor += item.hypothetical_main_size;
-
-			if (!line_items.empty() && cursor > main_wrap_size)
-			{
-				// Break into new line.
-				container.lines.emplace_back(std::move(line_items));
-				cursor = item.hypothetical_main_size;
-				line_items = {std::move(item)};
-			}
-			else
-			{
-				// Add item to current line.
-				line_items.push_back(std::move(item));
-			}
-
-			cursor += main_gap_size;
-		}
-
-		if (!line_items.empty())
-			container.lines.emplace_back(std::move(line_items));
-
-		items.clear();
-		items.shrink_to_fit();
+		wrapped_lines.push_back({{items.data() + line_start, items.size() - line_start}});
+		lines = wrapped_lines;
 	}
 
-	for (FlexLine& line : container.lines)
+	for (FlexLine& line : lines)
 	{
 		// now that items are in lines, we can add the main gap size to all but the last item
 		if (main_gap_size > 0.f)
@@ -483,7 +522,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 	}
 
 	// If the available main size is infinite, the used main size becomes the accumulated outer size of all items of the widest line.
-	const float widest_line_main_size = std::max_element(container.lines.begin(), container.lines.end(), [](const FlexLine& a, const FlexLine& b) {
+	const float widest_line_main_size = std::max_element(lines.begin(), lines.end(), [](const FlexLine& a, const FlexLine& b) {
 		return a.accumulated_hypothetical_main_size < b.accumulated_hypothetical_main_size;
 	})->accumulated_hypothetical_main_size;
 
@@ -491,7 +530,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 
 	// -- Determine main size --
 	// Resolve flexible lengths to find the used main size of all items.
-	for (FlexLine& line : container.lines)
+	for (FlexLine& line : lines)
 	{
 		const float available_flex_space = used_main_size - line.accumulated_hypothetical_main_size; // Possibly negative
 
@@ -610,7 +649,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 	// rounding, since changing the main offset could change the main size after rounding, which in turn could influence
 	// the cross size. However, now we no longer do pixel rounding, so we may be free to do cross sizing first if we
 	// want to do it in that order for some particular reason.
-	for (FlexLine& line : container.lines)
+	for (FlexLine& line : lines)
 	{
 		const float remaining_free_space = used_main_size -
 			std::accumulate(line.items.begin(), line.items.end(), 0.f, [](float value, const FlexItem& item) { return value + item.used_main_size; });
@@ -655,11 +694,11 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 						break;
 					}
 					//-fallthrough
-				case JustifyContent::FlexStart: line.items.back().main_auto_margin_size_b = remaining_free_space; break;
-				case JustifyContent::FlexEnd: line.items.front().main_auto_margin_size_a = remaining_free_space; break;
+				case JustifyContent::FlexStart: line.items[num_items - 1].main_auto_margin_size_b = remaining_free_space; break;
+				case JustifyContent::FlexEnd: line.items[0].main_auto_margin_size_a = remaining_free_space; break;
 				case JustifyContent::Center:
-					line.items.front().main_auto_margin_size_a = 0.5f * remaining_free_space;
-					line.items.back().main_auto_margin_size_b = 0.5f * remaining_free_space;
+					line.items[0].main_auto_margin_size_a = 0.5f * remaining_free_space;
+					line.items[num_items - 1].main_auto_margin_size_b = 0.5f * remaining_free_space;
 					break;
 				case JustifyContent::SpaceAround:
 				{
@@ -706,9 +745,9 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 	// Apply cross axis gaps to every item in every line except the last line.
 	if (cross_gap_size > 0.f)
 	{
-		for (size_t i = 0; i < container.lines.size() - 1; i++)
+		for (size_t i = 0; i < lines.size() - 1; i++)
 		{
-			FlexLine& line = container.lines[i];
+			FlexLine& line = lines[i];
 			for (FlexItem& item : line.items)
 			{
 				item.cross.margin_b += cross_gap_size;
@@ -728,7 +767,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 
 	// -- Determine cross size (§9.4) --
 	// First, determine the cross size of each item, format it if necessary.
-	for (FlexLine& line : container.lines)
+	for (FlexLine& line : lines)
 	{
 		for (FlexItem& item : line.items)
 		{
@@ -743,7 +782,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 				{
 					RMLUI_ZoneScopedNC("FlexItemFormat Cross Height", 0x6060A5);
 					item.box.SetContent(Vector2f(GetInnerUsedMainSize(item), content_size.y));
-					item.hypothetical_cross_size = GetFormattedContentHeight(flex_container_box, item.element, &item.box) + item.cross.sum_edges;
+					item.hypothetical_cross_size = GetFormattedContentHeight(flex_container_box, item, &item.box) + item.cross.sum_edges;
 				}
 				else
 				{
@@ -755,6 +794,8 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 				if (content_size.x < 0.0f)
 				{
 					RMLUI_ZoneScopedNC("FlexItemFormat Cross Width", 0x6060A5);
+					// Shrink-to-fit can lay out the text again under a different width.
+					item.measured.text = nullptr;
 					item.box.SetContent(Vector2f(content_size.x, GetInnerUsedMainSize(item)));
 					item.hypothetical_cross_size =
 						LayoutDetails::GetShrinkToFitWidth(item.element, flex_content_containing_block) + item.cross.sum_edges;
@@ -770,12 +811,12 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 	// Determine cross size of each line.
 	if (cross_available_size >= 0.f && flex_single_line)
 	{
-		RMLUI_ASSERT(container.lines.size() == 1);
-		container.lines[0].cross_size = cross_available_size;
+		RMLUI_ASSERT(lines.size() == 1);
+		lines[0].cross_size = cross_available_size;
 	}
 	else
 	{
-		for (FlexLine& line : container.lines)
+		for (FlexLine& line : lines)
 		{
 			RMLUI_ASSERT(std::none_of(line.items.begin(), line.items.end(), [&](const auto& item) { return CanSkipHypotheticalCrossSize(item); }));
 
@@ -796,24 +837,23 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 	if (cross_available_size >= 0.f && computed_flex.align_content() == Style::AlignContent::Stretch)
 	{
 		int remaining_space = static_cast<int>(cross_available_size -
-			std::accumulate(container.lines.begin(), container.lines.end(), 0.f,
-				[](float value, const FlexLine& line) { return value + line.cross_size; }));
+			std::accumulate(lines.begin(), lines.end(), 0.f, [](float value, const FlexLine& line) { return value + line.cross_size; }));
 
 		if (remaining_space > 0)
 		{
 			// Here we use integer math to ensure all space is distributed to pixel boundaries.
-			const int num_lines = (int)container.lines.size();
+			const int num_lines = (int)lines.size();
 			for (int i = 0; i < num_lines; i++)
 			{
 				const int add_space_to_line = remaining_space / (num_lines - i);
 				remaining_space -= add_space_to_line;
-				container.lines[i].cross_size += static_cast<float>(add_space_to_line);
+				lines[i].cross_size += static_cast<float>(add_space_to_line);
 			}
 		}
 	}
 
 	// Determine the used cross size of items.
-	for (FlexLine& line : container.lines)
+	for (FlexLine& line : lines)
 	{
 		for (FlexItem& item : line.items)
 		{
@@ -834,7 +874,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 	}
 
 	// -- Align cross axis (§9.6) --
-	for (FlexLine& line : container.lines)
+	for (FlexLine& line : lines)
 	{
 		constexpr float UndefinedBaseline = -FLT_MAX;
 		float max_baseline_edge_distance = UndefinedBaseline;
@@ -917,8 +957,8 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 		}
 	}
 
-	const float accumulated_lines_cross_size = std::accumulate(container.lines.begin(), container.lines.end(), 0.f,
-		[](float value, const FlexLine& line) { return value + line.cross_size; });
+	const float accumulated_lines_cross_size =
+		std::accumulate(lines.begin(), lines.end(), 0.f, [](float value, const FlexLine& line) { return value + line.cross_size; });
 
 	// If the available cross size is infinite, the used cross size becomes the accumulated line cross size.
 	const float used_cross_size = GetUsedContainerSize(cross_available_size, accumulated_lines_cross_size, cross_min_size, cross_max_size);
@@ -926,7 +966,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 	// Align the lines along the cross-axis.
 	{
 		const float remaining_free_space = used_cross_size - accumulated_lines_cross_size;
-		const int num_lines = int(container.lines.size());
+		const int num_lines = int(lines.size());
 
 		if (remaining_free_space > 0.f)
 		{
@@ -940,7 +980,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 					const float space_per_edge = remaining_free_space / float(2 * num_lines - 2);
 					for (int i = 0; i < num_lines; i++)
 					{
-						FlexLine& line = container.lines[i];
+						FlexLine& line = lines[i];
 						if (i > 0)
 							line.cross_spacing_a = space_per_edge;
 						if (i < num_lines - 1)
@@ -948,16 +988,16 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 					}
 				}
 				//-fallthrough
-			case AlignContent::FlexStart: container.lines.back().cross_spacing_b = remaining_free_space; break;
-			case AlignContent::FlexEnd: container.lines.front().cross_spacing_a = remaining_free_space; break;
+			case AlignContent::FlexStart: lines[num_lines - 1].cross_spacing_b = remaining_free_space; break;
+			case AlignContent::FlexEnd: lines[0].cross_spacing_a = remaining_free_space; break;
 			case AlignContent::Center:
-				container.lines.front().cross_spacing_a = 0.5f * remaining_free_space;
-				container.lines.back().cross_spacing_b = 0.5f * remaining_free_space;
+				lines[0].cross_spacing_a = 0.5f * remaining_free_space;
+				lines[num_lines - 1].cross_spacing_b = 0.5f * remaining_free_space;
 				break;
 			case AlignContent::SpaceAround:
 			{
 				const float space_per_edge = remaining_free_space / float(2 * num_lines);
-				for (FlexLine& line : container.lines)
+				for (FlexLine& line : lines)
 				{
 					line.cross_spacing_a = space_per_edge;
 					line.cross_spacing_b = space_per_edge;
@@ -969,7 +1009,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 				const float space_per_edge = remaining_free_space / float(2 * (num_lines + 1));
 				for (int i = 0; i < num_lines; i++)
 				{
-					FlexLine& line = container.lines[i];
+					FlexLine& line = lines[i];
 					line.cross_spacing_a = space_per_edge;
 					line.cross_spacing_b = space_per_edge;
 					if (i == 0)
@@ -987,7 +1027,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 
 		// Now find the offset and snap the line edges to the pixel grid.
 		float cursor = 0.f;
-		for (FlexLine& line : container.lines)
+		for (FlexLine& line : lines)
 		{
 			if (wrap_reverse)
 				line.cross_offset = used_cross_size - (cursor + line.cross_spacing_a + line.cross_size);
@@ -1001,7 +1041,7 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 	bool baseline_set = false;
 
 	// -- Format items --
-	for (FlexLine& line : container.lines)
+	for (FlexLine& line : lines)
 	{
 		for (FlexItem& item : line.items)
 		{
@@ -1011,21 +1051,26 @@ bool FlexFormattingContext::Format(Vector2f& flex_resulting_content_size, Vector
 
 			item.box.SetContent(item_size);
 
-			UniquePtr<LayoutBox> item_layout_box =
-				FormattingContext::FormatIndependent(flex_container_box, item.element, &item.box, FormattingContextType::Block);
+			if (!CanReuseTextLayout(item))
+			{
+				UniquePtr<LayoutBox> layout =
+					FormattingContext::FormatIndependent(flex_container_box, item.element, &item.box, FormattingContextType::Block);
+				item.measured.visible_overflow = layout->GetVisibleOverflowSize();
+				item.measured.has_baseline = !baseline_set && layout->GetBaselineOfLastLine(item.measured.baseline);
+			}
 
 			// Set the position of the element within the flex container
 			item.element->SetOffset(flex_content_offset + item_offset, element_flex);
 
 			// The flex container baseline is simply set to the first flex item that has a baseline.
-			if (!baseline_set && item_layout_box->GetBaselineOfLastLine(flex_baseline))
+			if (!baseline_set && item.measured.has_baseline)
 			{
-				flex_baseline += flex_content_offset.y + item_offset.y;
+				flex_baseline = item.measured.baseline + (flex_content_offset.y + item_offset.y);
 				baseline_set = true;
 			}
 
 			// The item and its contents may overflow, propagate their border-box overflow to the flex container.
-			const Vector2f overflow_size = item_offset + item_layout_box->GetVisibleOverflowSize();
+			const Vector2f overflow_size = item_offset + item.measured.visible_overflow;
 			flex_visible_overflow_size = Math::Max(flex_visible_overflow_size, overflow_size);
 
 			// Return the margin size of the direct flex items, so that we can scroll over to them with their full margin visible.

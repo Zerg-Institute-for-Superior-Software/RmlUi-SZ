@@ -602,6 +602,94 @@ TEST_CASE("FlexFormatting.deeply_nested_measure_cache")
 	TestsShell::ShutdownShell();
 }
 
+TEST_CASE("FlexFormatting.wrapped_text_cards")
+{
+	Context* context = TestsShell::GetContext();
+	REQUIRE(context);
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(<rml><head>
+		<link type="text/rcss" href="/assets/rml.rcss"/>
+		<style>
+			body { width: 700px; height: 500px; font-family: LatoLatin; font-size: 16px; }
+			#grid { display: flex; flex-wrap: wrap; width: 310px; gap: 10px; justify-content: space-between; }
+			.card { display: flex; flex-direction: column; width: 140px; height: 100px; padding: 4px; box-sizing: border-box; }
+			.label { padding: 2px; border: 1px #ccc; }
+			.filler { display: none; }
+		</style>
+	</head><body>
+		<div id="grid">
+			<div class="card"><div class="label">Title</div><div class="label">Subtitle</div></div>
+			<div class="card">
+				<div class="label">Title<span class="filler"/></div>
+				<div class="label">Subtitle<span class="filler"/></div>
+			</div>
+			<div class="card"/>
+		</div>
+	</body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	Element* grid = document->GetElementById("grid");
+	REQUIRE(grid);
+	REQUIRE(grid->GetNumChildren() == 3);
+	Element* first = grid->GetChild(0);
+	Element* reference = grid->GetChild(1);
+	REQUIRE(first->GetNumChildren() == 2);
+	REQUIRE(reference->GetNumChildren() == 2);
+	auto* title = rmlui_dynamic_cast<ElementText*>(first->GetFirstChild()->GetFirstChild());
+	auto* reference_title = rmlui_dynamic_cast<ElementText*>(reference->GetFirstChild()->GetFirstChild());
+	REQUIRE(title);
+	REQUIRE(reference_title);
+
+	// An extra display:none child keeps the reference card on the general formatting path.
+	auto compare_cards = [&] {
+		context->Update();
+		CHECK(first->GetBaseline() == doctest::Approx(reference->GetBaseline()));
+		for (int i = 0; i < 2; ++i)
+		{
+			Element* a = first->GetChild(i);
+			Element* b = reference->GetChild(i);
+			CHECK(a->GetBox() == b->GetBox());
+			CHECK(a->GetRelativeOffset() == b->GetRelativeOffset());
+			CHECK(a->GetScrollWidth() == b->GetScrollWidth());
+		}
+		REQUIRE(title->GetLines().size() == reference_title->GetLines().size());
+		for (size_t i = 0; i < title->GetLines().size(); ++i)
+		{
+			CHECK(title->GetLines()[i].text == reference_title->GetLines()[i].text);
+			CHECK(title->GetLines()[i].position == reference_title->GetLines()[i].position);
+		}
+	};
+
+	compare_cards();
+	CHECK(title->GetLines().size() == 1);
+	CHECK(reference->GetRelativeOffset(BoxArea::Border) == Vector2f(170, 0));
+	CHECK(grid->GetChild(2)->GetRelativeOffset(BoxArea::Border) == Vector2f(0, 110));
+
+	grid->SetProperty("width", "280px");
+	title->SetText("A longer title that wraps onto several lines");
+	reference_title->SetText(title->GetText());
+	compare_cards();
+	CHECK(title->GetLines().size() > 1);
+	CHECK(reference->GetRelativeOffset(BoxArea::Border) == Vector2f(0, 110));
+
+	grid->SetProperty("width", "440px");
+	title->SetText("New");
+	reference_title->SetText(title->GetText());
+	first->GetFirstChild()->SetProperty("flex-grow", "1");
+	reference->GetFirstChild()->SetProperty("flex-grow", "1");
+	compare_cards();
+	CHECK(title->GetLines().size() == 1);
+	CHECK(grid->GetChild(2)->GetRelativeOffset(BoxArea::Border) == Vector2f(300, 0));
+
+	// A non-stretched label gets a separate shrink-to-fit measurement.
+	first->SetProperty("align-items", "flex-start");
+	reference->SetProperty("align-items", "flex-start");
+	compare_cards();
+	CHECK(first->GetFirstChild()->GetBox().GetSize().x < first->GetBox().GetSize().x);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 TEST_CASE("FlexFormatting.direct_text_nodes")
 {
 	Context* context = TestsShell::GetContext();
