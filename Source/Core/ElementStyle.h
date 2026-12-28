@@ -192,7 +192,7 @@ private:
 
 	void DirtyProperties(const PropertyIdSet& properties);
 
-	const Property* ResolveVariables(PropertyId id, const Property* property, SmallUnorderedSet<String>& variable_dependencies,
+	const Property* ResolveVariables(PropertyId id, const Property* property, SmallUnorderedSet<String>* variable_dependencies,
 		Property& property_storage) const;
 
 	void ComputeValue(Style::ComputedValues& values, float dp_ratio, Vector2f vp_dimensions, float font_size, float document_font_size,
@@ -210,12 +210,12 @@ private:
 
 	enum class SubstitutionResult { Substituted, NoVariablesFound, Error };
 	static SubstitutionResult SubstituteVariableOnce(const PropertySources& sources, const String& value,
-		SmallUnorderedSet<String>& variable_dependencies, SmallUnorderedSet<String>& cycle_chain, String& result);
-	static bool SubstituteVariables(const PropertySources& sources, String value, SmallUnorderedSet<String>& variable_dependencies,
+		SmallUnorderedSet<String>* variable_dependencies, SmallUnorderedSet<String>& cycle_chain, String& result);
+	static bool SubstituteVariables(const PropertySources& sources, String value, SmallUnorderedSet<String>* variable_dependencies,
 		SmallUnorderedSet<String>& cycle_chain, String& result);
 
 	static const Property* ResolveVariables(const PropertySources& sources, const PropertyDictionary& substituted_shorthands, PropertyId id,
-		const Property* property, SmallUnorderedSet<String>& variable_dependencies, Property& property_storage);
+		const Property* property, SmallUnorderedSet<String>* variable_dependencies, Property& property_storage);
 	static const Property* ResolveVariablesWithShorthandExpansion(const PropertySources& sources, PropertyId id, const Property* property,
 		std::optional<PropertyDictionary>& substituted_shorthands, SmallUnorderedSet<String>& variable_dependencies, Property& property_storage);
 

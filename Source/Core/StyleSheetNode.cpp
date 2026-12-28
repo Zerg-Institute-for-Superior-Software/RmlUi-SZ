@@ -141,9 +141,25 @@ int StyleSheetNode::GetSpecificity() const
 	return specificity;
 }
 
-void StyleSheetNode::ImportProperties(const PropertyDictionary& _properties, int rule_specificity)
+void StyleSheetNode::ImportProperties(PropertyDictionary& declarations, int rule_specificity, bool last_selector)
 {
-	properties.Import(_properties, specificity + rule_specificity);
+	const int priority = specificity + rule_specificity;
+	if (!last_selector || !properties.Empty())
+	{
+		properties.Import(declarations, priority);
+		return;
+	}
+
+	properties = std::move(declarations);
+	if (priority > 0)
+	{
+		for (auto& entry : properties.properties)
+			entry.second.specificity = priority;
+		for (auto& entry : properties.custom_properties)
+			entry.second.specificity = priority;
+		for (auto& entry : properties.var_shorthands)
+			entry.second.specificity = priority;
+	}
 }
 
 const PropertyDictionary& StyleSheetNode::GetProperties() const

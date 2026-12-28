@@ -34,9 +34,8 @@ public:
 
 	/// Imports properties from a single rule definition into the node's properties and sets the appropriate specificity on them. Any existing
 	/// attributes sharing a key with a new attribute will be overwritten if they are of a lower specificity.
-	/// @param[in] properties The properties to import.
-	/// @param[in] rule_specificity The specificity of the importing rule.
-	void ImportProperties(const PropertyDictionary& properties, int rule_specificity);
+	/// The final selector in a group may take ownership of the parsed declarations.
+	void ImportProperties(PropertyDictionary& declarations, int rule_specificity, bool last_selector);
 	/// Returns the node's default properties.
 	const PropertyDictionary& GetProperties() const;
 

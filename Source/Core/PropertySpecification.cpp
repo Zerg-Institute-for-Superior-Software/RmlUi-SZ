@@ -281,6 +281,48 @@ bool PropertySpecification::ParsePropertyDeclaration(PropertyDictionary& diction
 	return true;
 }
 
+static bool ParseShorthandItems(PropertyDictionary& dictionary, const ShorthandDefinition* shorthand_definition, const StringList& property_values)
+{
+	RMLUI_ASSERT(shorthand_definition->type == ShorthandType::Box || shorthand_definition->type == ShorthandType::FallThrough ||
+		shorthand_definition->type == ShorthandType::Replicate || shorthand_definition->type == ShorthandType::Flex);
+
+	// Abort over-specified shorthand values.
+	if (property_values.size() > shorthand_definition->items.size())
+		return false;
+
+	size_t value_index = 0;
+	size_t property_index = 0;
+
+	for (; value_index < property_values.size() && property_index < shorthand_definition->items.size(); property_index++)
+	{
+		Property new_property;
+
+		if (!shorthand_definition->items[property_index].property_definition->ParseValue(new_property, property_values[value_index]))
+		{
+			// This definition failed to parse; if we're falling through, try the next property. If there is no
+			// next property, then abort!
+			if (shorthand_definition->type == ShorthandType::FallThrough || shorthand_definition->type == ShorthandType::Flex)
+			{
+				if (property_index + 1 < shorthand_definition->items.size())
+					continue;
+			}
+			return false;
+		}
+
+		dictionary.SetProperty(shorthand_definition->items[property_index].property_id, new_property);
+
+		// Increment the value index, unless we're replicating the last value and we're up to the last value.
+		if (shorthand_definition->type != ShorthandType::Replicate || value_index < property_values.size() - 1)
+			value_index++;
+	}
+
+	// Abort if we still have values left to parse but no more properties to pass them to.
+	if (shorthand_definition->type != ShorthandType::Replicate && value_index < property_values.size() &&
+		property_index >= shorthand_definition->items.size())
+		return false;
+	return true;
+}
+
 bool PropertySpecification::ParseShorthandDeclaration(PropertyDictionary& dictionary, ShorthandId shorthand_id, const String& property_value) const
 {
 	const ShorthandDefinition* shorthand_definition = GetShorthand(shorthand_id);
@@ -377,6 +419,9 @@ bool PropertySpecification::ParseShorthandDeclaration(PropertyDictionary& dictio
 			const ShorthandItem& item = shorthand_definition->items[i];
 			if (item.type == ShorthandItemType::Property)
 				result &= ParsePropertyDeclaration(dictionary, item.property_id, property_value);
+			// Repeated fall-through shorthands (e.g. the four border sides) use the same whitespace-separated tokens.
+			else if (item.type == ShorthandItemType::Shorthand && item.shorthand_definition->type == ShorthandType::FallThrough)
+				result &= ParseShorthandItems(dictionary, item.shorthand_definition, property_values);
 			else if (item.type == ShorthandItemType::Shorthand)
 				result &= ParseShorthandDeclaration(dictionary, item.shorthand_id, property_value);
 			else
@@ -432,43 +477,7 @@ bool PropertySpecification::ParseShorthandDeclaration(PropertyDictionary& dictio
 	}
 	else
 	{
-		RMLUI_ASSERT(shorthand_definition->type == ShorthandType::Box || shorthand_definition->type == ShorthandType::FallThrough ||
-			shorthand_definition->type == ShorthandType::Replicate || shorthand_definition->type == ShorthandType::Flex);
-
-		// Abort over-specified shorthand values.
-		if (property_values.size() > shorthand_definition->items.size())
-			return false;
-
-		size_t value_index = 0;
-		size_t property_index = 0;
-
-		for (; value_index < property_values.size() && property_index < shorthand_definition->items.size(); property_index++)
-		{
-			Property new_property;
-
-			if (!shorthand_definition->items[property_index].property_definition->ParseValue(new_property, property_values[value_index]))
-			{
-				// This definition failed to parse; if we're falling through, try the next property. If there is no
-				// next property, then abort!
-				if (shorthand_definition->type == ShorthandType::FallThrough || shorthand_definition->type == ShorthandType::Flex)
-				{
-					if (property_index + 1 < shorthand_definition->items.size())
-						continue;
-				}
-				return false;
-			}
-
-			dictionary.SetProperty(shorthand_definition->items[property_index].property_id, new_property);
-
-			// Increment the value index, unless we're replicating the last value and we're up to the last value.
-			if (shorthand_definition->type != ShorthandType::Replicate || value_index < property_values.size() - 1)
-				value_index++;
-		}
-
-		// Abort if we still have values left to parse but no more properties to pass them to.
-		if (shorthand_definition->type != ShorthandType::Replicate && value_index < property_values.size() &&
-			property_index >= shorthand_definition->items.size())
-			return false;
+		return ParseShorthandItems(dictionary, shorthand_definition, property_values);
 	}
 
 	return true;

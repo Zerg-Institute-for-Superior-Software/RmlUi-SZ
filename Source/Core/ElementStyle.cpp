@@ -174,7 +174,7 @@ ElementStyle::PropertyElementPair ElementStyle::GetSpecifiedShorthand(const Prop
 }
 
 ElementStyle::SubstitutionResult ElementStyle::SubstituteVariableOnce(const PropertySources& sources, const String& value,
-	SmallUnorderedSet<String>& variable_dependencies, SmallUnorderedSet<String>& cycle_chain, String& result)
+	SmallUnorderedSet<String>* variable_dependencies, SmallUnorderedSet<String>& cycle_chain, String& result)
 {
 	const size_t begin = value.find("var(");
 	const size_t end_name = (begin != String::npos ? value.find_first_of(",)", begin) : String::npos);
@@ -208,7 +208,8 @@ ElementStyle::SubstitutionResult ElementStyle::SubstituteVariableOnce(const Prop
 	// A literal replacing the entire expression needs neither a cycle entry nor substring concatenation.
 	if (begin == 0 && end_parenthesis + 1 == value.size() && cycle_chain.empty() && valid_property && custom_property->unit == Unit::STRING)
 	{
-		variable_dependencies.insert(std::move(var_name));
+		if (variable_dependencies)
+			variable_dependencies->insert(std::move(var_name));
 		result = custom_property->Get<String>();
 		return SubstitutionResult::Substituted;
 	}
@@ -223,7 +224,8 @@ ElementStyle::SubstitutionResult ElementStyle::SubstituteVariableOnce(const Prop
 
 	auto SubstituteResult = [&](String substitute_value) {
 		cycle_chain.erase(var_name);
-		variable_dependencies.insert(std::move(var_name));
+		if (variable_dependencies)
+			variable_dependencies->insert(std::move(var_name));
 		result = value.substr(0, begin) + std::move(substitute_value) + value.substr(end_parenthesis + 1);
 		return SubstitutionResult::Substituted;
 	};
@@ -237,7 +239,8 @@ ElementStyle::SubstitutionResult ElementStyle::SubstituteVariableOnce(const Prop
 	{
 		Log::Message(Log::LT_ERROR, "Invalid substitution, variable '%s' not defined. In element: %s", var_name.c_str(),
 			sources.element->GetAddress().c_str());
-		variable_dependencies.insert(std::move(var_name));
+		if (variable_dependencies)
+			variable_dependencies->insert(std::move(var_name));
 		return SubstitutionResult::Error;
 	}
 
@@ -265,7 +268,7 @@ ElementStyle::SubstitutionResult ElementStyle::SubstituteVariableOnce(const Prop
 	return SubstituteResult(std::move(substitution_value));
 }
 
-bool ElementStyle::SubstituteVariables(const PropertySources& sources, String value, SmallUnorderedSet<String>& variable_dependencies,
+bool ElementStyle::SubstituteVariables(const PropertySources& sources, String value, SmallUnorderedSet<String>* variable_dependencies,
 	SmallUnorderedSet<String>& cycle_chain, String& result)
 {
 	bool looping = true;
@@ -299,7 +302,7 @@ bool ElementStyle::SubstituteVariables(const PropertySources& sources, String va
 }
 
 const Property* ElementStyle::ResolveVariables(const PropertySources& sources, const PropertyDictionary& substituted_shorthands, PropertyId id,
-	const Property* property, SmallUnorderedSet<String>& variable_dependencies, Property& property_storage)
+	const Property* property, SmallUnorderedSet<String>* variable_dependencies, Property& property_storage)
 {
 	if (property->unit == Unit::SHORTHAND_PLACEHOLDER)
 	{
@@ -353,7 +356,7 @@ const Property* ElementStyle::ResolveVariablesWithShorthandExpansion(const Prope
 		ExpandVarShorthands(*substituted_shorthands, sources, std::nullopt, &variable_dependencies);
 	}
 	return ResolveVariables(sources, (substituted_shorthands ? *substituted_shorthands : element_style_data->empty_property_dictionary), id, property,
-		variable_dependencies, property_storage);
+		&variable_dependencies, property_storage);
 }
 
 void ElementStyle::ExpandVarShorthands(PropertyDictionary& out_substituted_shorthands, const PropertySources& sources,
@@ -376,7 +379,7 @@ void ElementStyle::ExpandVarShorthands(PropertyDictionary& out_substituted_short
 			cycle_chain.clear();
 
 			String substitution_result;
-			const bool substituted = SubstituteVariables(sources, property.Get<String>(), variable_dependencies, cycle_chain, substitution_result);
+			const bool substituted = SubstituteVariables(sources, property.Get<String>(), &variable_dependencies, cycle_chain, substitution_result);
 			if (out_variable_dependencies)
 			{
 				for (const String& var_name : variable_dependencies)
@@ -716,8 +719,7 @@ const Property* ElementStyle::GetProperty(PropertyId id) const
 	if (!result.element)
 		return result.property;
 
-	SmallUnorderedSet<String> variable_dependencies;
-	return result.element->GetStyle()->ResolveVariables(id, result.property, variable_dependencies, element_style_data->returned_property_storage);
+	return result.element->GetStyle()->ResolveVariables(id, result.property, nullptr, element_style_data->returned_property_storage);
 }
 
 const Property* ElementStyle::GetCustomProperty(const String& name) const
@@ -726,10 +728,9 @@ const Property* ElementStyle::GetCustomProperty(const String& name) const
 	if (!result.element || !result.property || result.property->unit != Unit::VAR_EXPRESSION)
 		return result.property;
 
-	SmallUnorderedSet<String> variable_dependencies;
 	SmallUnorderedSet<String> cycle_chain;
 	String substitution_result;
-	if (!SubstituteVariables(result.element->GetStyle()->GetPropertySources(), result.property->Get<String>(), variable_dependencies, cycle_chain,
+	if (!SubstituteVariables(result.element->GetStyle()->GetPropertySources(), result.property->Get<String>(), nullptr, cycle_chain,
 			substitution_result))
 		return nullptr;
 
@@ -748,8 +749,7 @@ const Property* ElementStyle::GetLocalPropertyWithResolvedVariables(PropertyId i
 	if (!property)
 		return nullptr;
 
-	SmallUnorderedSet<String> variable_dependencies;
-	return ResolveVariables(id, property, variable_dependencies, element_style_data->returned_property_storage);
+	return ResolveVariables(id, property, nullptr, element_style_data->returned_property_storage);
 }
 
 const Property* ElementStyle::GetLocalCustomProperty(const String& name) const
@@ -1006,7 +1006,6 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 	else if (!values_are_default_initialized)
 		values.CopyInherited(DefaultComputedValues());
 
-	SmallUnorderedSet<String> variable_dependencies;
 	bool dirty_em_properties = false;
 
 	// Always do font-size first if dirty, because of em-relative values
@@ -1014,8 +1013,7 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 	{
 		if (const Property* property = GetLocalProperty(PropertyId::FontSize))
 		{
-			variable_dependencies.clear();
-			property = ResolveVariables(PropertyId::FontSize, property, variable_dependencies, property_storage);
+			property = ResolveVariables(PropertyId::FontSize, property, nullptr, property_storage);
 			if (property)
 				values.font_size(ComputeFontsize(property->GetNumericValue(), values, parent_values, document_values, dp_ratio, vp_dimensions));
 		}
@@ -1041,8 +1039,7 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 	{
 		if (const Property* property = GetLocalProperty(PropertyId::LineHeight))
 		{
-			variable_dependencies.clear();
-			property = ResolveVariables(PropertyId::LineHeight, property, variable_dependencies, property_storage);
+			property = ResolveVariables(PropertyId::LineHeight, property, nullptr, property_storage);
 			if (property)
 				values.line_height(ComputeLineHeight(property, font_size, document_font_size, dp_ratio, vp_dimensions));
 		}
@@ -1067,12 +1064,15 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 
 	bool dirty_font_face_handle = false;
 
+	// Dependency names are only needed to check whether a dirty variable affects this property.
+	SmallUnorderedSet<String> variable_dependencies;
+	auto* dependencies = dirty_variables.empty() ? nullptr : &variable_dependencies;
 	for (auto it = Iterate(); !it.AtEnd(); ++it)
 	{
 		variable_dependencies.clear();
 		auto id_property_pair = *it;
 		const PropertyId id = id_property_pair.first;
-		const Property* property = ResolveVariables(id, &id_property_pair.second, variable_dependencies, property_storage);
+		const Property* property = ResolveVariables(id, &id_property_pair.second, dependencies, property_storage);
 		if (!property)
 			continue;
 
@@ -1149,7 +1149,7 @@ void ElementStyle::DirtyProperties(const PropertyIdSet& properties)
 	dirty_properties |= properties;
 }
 
-const Property* ElementStyle::ResolveVariables(PropertyId id, const Property* property, SmallUnorderedSet<String>& variable_dependencies,
+const Property* ElementStyle::ResolveVariables(PropertyId id, const Property* property, SmallUnorderedSet<String>* variable_dependencies,
 	Property& property_storage) const
 {
 	return ResolveVariables(GetPropertySources(), expanded_shorthands, id, property, variable_dependencies, property_storage);

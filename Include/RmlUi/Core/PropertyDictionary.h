@@ -70,6 +70,8 @@ public:
 	void SetSourceOfAllProperties(const SharedPtr<const PropertySource>& property_source);
 
 private:
+	friend class StyleSheetNode;
+
 	// Sets a property on the dictionary and its specificity if there is no name conflict, or its
 	// specificity (given by the parameter, not read from the property itself) is at least equal to
 	// the specificity of the conflicting property.

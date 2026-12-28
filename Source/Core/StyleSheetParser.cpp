@@ -733,9 +733,14 @@ bool StyleSheetParser::Parse(MediaBlockList& style_sheets, Stream* _stream, int 
 					// Add style nodes to the root of the tree
 					for (size_t i = 0; i < rule_name_list.size(); i++)
 					{
-						auto source = MakeShared<PropertySource>(stream_file_name, rule_line_number, UnescapeSelectorToken(rule_name_list[i]));
-						properties.SetSourceOfAllProperties(source);
-						if (!ImportProperties(current_block.stylesheet->root.get(), rule_name_list[i], properties, rule_count))
+						StyleSheetNode* leaf = ParseSelector(current_block.stylesheet->root.get(), rule_name_list[i]);
+						if (leaf)
+						{
+							auto source = MakeShared<PropertySource>(stream_file_name, rule_line_number, UnescapeSelectorToken(rule_name_list[i]));
+							properties.SetSourceOfAllProperties(source);
+							leaf->ImportProperties(properties, rule_count, i + 1 == rule_name_list.size());
+						}
+						else
 						{
 							Log::Message(Log::LT_WARNING, "Invalid selector '%s' encountered while parsing stylesheet at %s:%d.",
 								rule_name_list[i].c_str(), stream_file_name.c_str(), line_number);
@@ -957,8 +962,6 @@ void StyleSheetParser::ParseProperties(PropertyDictionary& parsed_properties, co
 
 StyleSheetNodeListRaw StyleSheetParser::ConstructNodes(StyleSheetNode& root_node, const String& selectors, bool* parse_error)
 {
-	const PropertyDictionary empty_properties;
-
 	StringList selector_list;
 	StringUtilities::ExpandString(selector_list, selectors, ',', '(', ')');
 
@@ -966,7 +969,7 @@ StyleSheetNodeListRaw StyleSheetParser::ConstructNodes(StyleSheetNode& root_node
 
 	for (const String& selector : selector_list)
 	{
-		StyleSheetNode* leaf_node = ImportProperties(&root_node, selector, empty_properties, 0, parse_error);
+		StyleSheetNode* leaf_node = ParseSelector(&root_node, selector, parse_error);
 
 		if (!leaf_node)
 		{
@@ -1085,8 +1088,7 @@ void StyleSheetParser::ReadProperties(AbstractPropertyParser& property_parser)
 	}
 }
 
-StyleSheetNode* StyleSheetParser::ImportProperties(StyleSheetNode* node, const String& rule, const PropertyDictionary& properties,
-	int rule_specificity, bool* parse_error)
+StyleSheetNode* StyleSheetParser::ParseSelector(StyleSheetNode* node, const String& rule, bool* parse_error)
 {
 	StyleSheetNode* leaf_node = node;
 
@@ -1203,9 +1205,6 @@ StyleSheetNode* StyleSheetParser::ImportProperties(StyleSheetNode* node, const S
 		// Add the new child node, or retrieve the existing child if we have an exact match.
 		leaf_node = leaf_node->GetOrCreateChildNode(std::move(selector));
 	}
-
-	// Merge the new properties with those already on the leaf node.
-	leaf_node->ImportProperties(properties, rule_specificity);
 
 	return leaf_node;
 }

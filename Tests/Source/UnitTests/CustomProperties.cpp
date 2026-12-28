@@ -105,6 +105,83 @@ TEST_CASE("custom_properties.invalid_substitution")
 	TestsShell::ShutdownShell();
 }
 
+TEST_CASE("custom_properties.class_and_border_changes")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(
+		<rml><head><style>
+			body { --ink: #f00; --edge: 3px #0f0; }
+			div { color: var(--ink); border: 2px #123; }
+			.active div { border: #abc; }
+			.dynamic div { border: var(--edge); }
+		</style></head><body><div id="item"/></body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	Element* item = document->GetElementById("item");
+	REQUIRE(item);
+
+	auto check = [&](float width, Colourb edge, Colourb ink) {
+		context->Update();
+		const auto& style = item->GetComputedValues();
+		CHECK(style.color() == ink);
+		CHECK(style.border_top_width() == width);
+		CHECK(style.border_right_width() == width);
+		CHECK(style.border_bottom_width() == width);
+		CHECK(style.border_left_width() == width);
+		CHECK(style.border_top_color() == edge);
+		CHECK(style.border_right_color() == edge);
+		CHECK(style.border_bottom_color() == edge);
+		CHECK(style.border_left_color() == edge);
+	};
+	const Colourb red(255, 0, 0, 255), blue(0, 0, 255, 255);
+	check(2, {17, 34, 51, 255}, red);
+	document->SetClass("active", true);
+	check(2, {170, 187, 204, 255}, red);
+	document->SetProperty("--ink", "#00f");
+	check(2, {170, 187, 204, 255}, blue);
+	document->SetClassNames("dynamic");
+	check(3, {0, 255, 0, 255}, blue);
+	document->SetClassNames("");
+	check(2, {17, 34, 51, 255}, blue);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
+TEST_CASE("custom_properties.grouped_rule_specificity")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(
+		<rml><head><style>
+			.first, #second { --gap: 8px; padding: var(--gap); color: #123; }
+			.first { padding-left: 5px; }
+			.other { --gap: 12px; padding-top: 6px; color: #fff; }
+		</style></head><body><div id="first" class="first"/><div id="second" class="other"/></body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	context->Update();
+	Element* first = document->GetElementById("first");
+	Element* second = document->GetElementById("second");
+	REQUIRE(first);
+	REQUIRE(second);
+	CHECK(first->GetComputedValues().padding_left().value == 5);
+	CHECK(first->GetComputedValues().padding_top().value == 8);
+	CHECK(second->GetComputedValues().padding_top().value == 8);
+	CHECK(second->GetComputedValues().color() == Colourb(17, 34, 51, 255));
+	const Property* a = first->GetLocalProperty("color");
+	const Property* b = second->GetLocalProperty("color");
+	REQUIRE(a);
+	REQUIRE(b);
+	REQUIRE(a->source);
+	REQUIRE(b->source);
+	CHECK(a->source->rule_name == ".first");
+	CHECK(b->source->rule_name == "#second");
+	CHECK(a->specificity < b->specificity);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 TEST_CASE("custom_properties.literal_and_nested_updates")
 {
 	Context* context = TestsShell::GetContext();

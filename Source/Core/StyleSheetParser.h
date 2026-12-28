@@ -51,15 +51,8 @@ private:
 	/// @param[in-out] property_parser An abstract parser which specifies how the properties are parsed and stored.
 	void ReadProperties(AbstractPropertyParser& property_parser);
 
-	/// Import properties into the stylesheet node
-	/// @param[out] node Node to import into
-	/// @param[in] rule The rule name to parse
-	/// @param[in] properties The dictionary of properties
-	/// @param[in] rule_specificity The specific of the rule
-	/// @param[in,out] parse_error Propagates errors from structural selectors to the enclosing query.
-	/// @return The leaf node of the rule, or nullptr on parse failure.
-	static StyleSheetNode* ImportProperties(StyleSheetNode* node, const String& rule, const PropertyDictionary& properties, int rule_specificity,
-		bool* parse_error = nullptr);
+	/// Parse a selector and return its leaf node, or nullptr on failure.
+	static StyleSheetNode* ParseSelector(StyleSheetNode* node, const String& rule, bool* parse_error = nullptr);
 
 	/// Attempts to parse a @keyframes block
 	bool ParseKeyframeBlock(KeyframesMap& keyframes_map, const String& identifier, const String& rules, const PropertyDictionary& properties);
