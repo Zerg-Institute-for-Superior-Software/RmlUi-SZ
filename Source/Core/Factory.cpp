@@ -349,11 +349,14 @@ bool Factory::InstanceElementText(Element* parent, const String& in_text)
 	char previous = 0;
 	for (const char c : text)
 	{
-		const char* error_str = XMLParseTools::ParseDataBrackets(inside_brackets, inside_string, c, previous);
-		if (error_str)
+		if (inside_brackets || c == '{' || c == '}')
 		{
-			Log::Message(Log::LT_WARNING, "Failed to instance text element '%s'. %s", text.c_str(), error_str);
-			return false;
+			const char* error_str = XMLParseTools::ParseDataBrackets(inside_brackets, inside_string, c, previous);
+			if (error_str)
+			{
+				Log::Message(Log::LT_WARNING, "Failed to instance text element '%s'. %s", text.c_str(), error_str);
+				return false;
+			}
 		}
 
 		if (inside_brackets)
@@ -407,8 +410,10 @@ bool Factory::InstanceElementText(Element* parent, const String& in_text)
 			return false;
 		}
 
-		// Unescape any escaped entities or unicode symbols
-		text_element->SetText(StringUtilities::DecodeRml(text));
+		if (text.find('&') == String::npos)
+			text_element->SetText(text);
+		else
+			text_element->SetText(StringUtilities::DecodeRml(text));
 
 		// Add to active node.
 		parent->AppendChild(std::move(element));

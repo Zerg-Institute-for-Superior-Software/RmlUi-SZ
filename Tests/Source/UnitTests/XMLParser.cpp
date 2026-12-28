@@ -79,6 +79,47 @@ TEST_CASE("XMLParser")
 	TestsShell::ShutdownShell();
 }
 
+TEST_CASE("XMLParser.attribute_storage_and_line_numbers")
+{
+	struct Parser : BaseXMLParser {
+		Vector<int> lines;
+		Vector<XMLAttributes> tags;
+		String text;
+		void HandleElementStart(const String&, const XMLAttributes& attributes) override
+		{
+			lines.push_back(GetLineNumberOpenTag());
+			tags.push_back(attributes);
+		}
+		void HandleData(const String& data, XMLDataType) override { text += data; }
+	} parser;
+
+	const String input = R"(<body
+class="a&amp;b">
+<span long-name='a very long attribute value' enabled/><b/>
+<i title=last>one<!-- hidden -->two {{count < 2}}</i ></body>)";
+	StreamMemory stream(reinterpret_cast<const byte*>(input.data()), input.size());
+	parser.Parse(&stream);
+	CHECK(parser.lines == Vector<int>({2, 3, 3, 4}));
+	REQUIRE(parser.tags.size() == 4);
+	CHECK(parser.tags[0]["class"].Get<String>() == "a&b");
+	CHECK(parser.tags[1].size() == 2);
+	CHECK(parser.tags[1]["long-name"].Get<String>() == "a very long attribute value");
+	CHECK(parser.tags[1].count("enabled") == 1);
+	CHECK(parser.tags[2].empty());
+	CHECK(parser.tags[3].size() == 1);
+	CHECK(parser.tags[3]["title"].Get<String>() == "last");
+	CHECK(parser.text == "\n\nonetwo {{count < 2}}");
+
+	// Unconsumed text from a stream without a root must not become the next stream's prefix.
+	const String leftover = "trailing text";
+	StreamMemory incomplete(reinterpret_cast<const byte*>(leftover.data()), leftover.size());
+	parser.Parse(&incomplete);
+	stream.Seek(0, SEEK_SET);
+	parser.text.clear();
+	parser.Parse(&stream);
+	CHECK(parser.text == "\n\nonetwo {{count < 2}}");
+}
+
 TEST_CASE("XMLParser.escaping")
 {
 	Context* context = TestsShell::GetContext();

@@ -991,9 +991,15 @@ RenderManager* Element::GetRenderManager() const
 
 void Element::SetAttributes(const ElementAttributes& _attributes)
 {
-	attributes.reserve(attributes.size() + _attributes.size());
-	for (auto& pair : _attributes)
-		attributes[pair.first] = pair.second;
+	// Fresh elements can copy the whole map. Custom instancers may already have supplied defaults.
+	if (attributes.empty())
+		attributes = _attributes;
+	else
+	{
+		attributes.reserve(attributes.size() + _attributes.size());
+		for (auto& pair : _attributes)
+			attributes[pair.first] = pair.second;
+	}
 
 	OnAttributeChange(_attributes);
 }
@@ -1794,7 +1800,10 @@ void Element::OnAttributeChange(const ElementAttributes& changed_attributes)
 		}
 		else if (attribute == "class")
 		{
-			meta->style.SetClassNames(value.Get<String>());
+			if (value.GetType() == Variant::STRING)
+				meta->style.SetClassNames(value.GetReference<String>());
+			else
+				meta->style.SetClassNames(value.Get<String>());
 		}
 		else if (((attribute == "colspan" || attribute == "rowspan") && meta->computed_values.display() == Style::Display::TableCell) ||
 			(attribute == "span" &&

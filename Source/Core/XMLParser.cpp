@@ -133,7 +133,7 @@ const URL& XMLParser::GetSourceURL() const
 void XMLParser::HandleElementStart(const String& _name, const XMLAttributes& attributes)
 {
 	RMLUI_ZoneScoped;
-	const String name = StringUtilities::ToLower(_name);
+	String name = StringUtilities::ToLower(_name);
 
 	// Check for a specific handler that will override the child handler.
 	auto itr = xml_parser_data->node_handlers.find(name);
@@ -156,8 +156,8 @@ void XMLParser::HandleElementStart(const String& _name, const XMLAttributes& att
 	frame.node_handler = node_handler;
 	frame.child_handler = active_handler;
 	frame.element = (element ? element : stack.top().element);
-	frame.tag = name;
-	stack.push(frame);
+	frame.tag = std::move(name);
+	stack.push(std::move(frame));
 }
 
 void XMLParser::HandleElementEnd(const String& _name)

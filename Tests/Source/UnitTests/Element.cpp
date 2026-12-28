@@ -197,6 +197,26 @@ TEST_CASE("Element")
 	REQUIRE(span);
 	REQUIRE(span->GetTagName() == "span");
 
+	SUBCASE("Copy and merge attributes")
+	{
+		auto element = document->CreateElement("div");
+		ElementAttributes attributes;
+		attributes["class"] = String("first long-class-name");
+		attributes["id"] = String("original");
+		element->SetAttributes(attributes);
+		attributes.clear();
+		CHECK(element->GetId() == "original");
+		CHECK(element->IsClassSet("long-class-name"));
+		attributes["class"] = String("second");
+		attributes["count"] = 42;
+		element->SetAttributes(attributes);
+		CHECK(element->GetId() == "original");
+		CHECK(element->GetClassNames() == "second");
+		CHECK(element->GetAttribute<int>("count", -1) == 42);
+		element->RemoveAttribute("class");
+		CHECK(element->GetClassNames().empty());
+	}
+
 	SUBCASE("Attribute")
 	{
 		auto* button = document->AppendChild(document->CreateElement("button"));

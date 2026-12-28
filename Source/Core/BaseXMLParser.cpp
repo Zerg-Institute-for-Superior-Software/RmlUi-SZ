@@ -39,6 +39,7 @@ void BaseXMLParser::Parse(Stream* stream)
 	const size_t source_size = stream->Length();
 	stream->Read(xml_source, source_size);
 
+	data.clear();
 	xml_index = 0;
 	line_number = 1;
 	line_number_open_tag = 1;
@@ -210,7 +211,8 @@ bool BaseXMLParser::ReadOpenTag()
 	{
 		// It appears we have some attributes. Let's parse them.
 		bool parse_inner_xml_as_data = false;
-		XMLAttributes attributes;
+		// Reuse the parser's scratch map across tags. Handlers consume its contents synchronously.
+		attributes.clear();
 		if (!ReadAttributes(attributes, parse_inner_xml_as_data))
 			return false;
 
@@ -295,7 +297,9 @@ bool BaseXMLParser::ReadCloseTag(const size_t xml_index_tag)
 	if (!FindString(">", tag_name))
 		return false;
 
-	HandleElementEndInternal(StringUtilities::StripWhitespace(tag_name));
+	if (!tag_name.empty() && (StringUtilities::IsWhitespace(tag_name.front()) || StringUtilities::IsWhitespace(tag_name.back())))
+		tag_name = StringUtilities::StripWhitespace(tag_name);
+	HandleElementEndInternal(tag_name);
 
 	// Tag closed, reduce count
 	open_tag_depth--;
@@ -338,7 +342,9 @@ bool BaseXMLParser::ReadAttributes(XMLAttributes& attributes, bool& parse_raw_xm
 		if (attributes_for_inner_xml_data.count(attribute) == 1)
 			parse_raw_xml_content = true;
 
-		attributes[attribute] = StringUtilities::DecodeRml(value);
+		if (value.find('&') != String::npos)
+			value = StringUtilities::DecodeRml(value);
+		attributes[std::move(attribute)] = std::move(value);
 
 		// Check for the end of the tag.
 		if (PeekString("/", false) || PeekString(">", false))
@@ -391,44 +397,31 @@ bool BaseXMLParser::ReadCDATA(const char* tag_terminator)
 
 bool BaseXMLParser::FindWord(String& word, const char* terminators)
 {
-	while (!AtEnd())
+	while (!AtEnd() && StringUtilities::IsWhitespace(Look()))
 	{
-		char c = Look();
-
-		// Count line numbers
-		if (c == '\n')
-		{
+		if (Look() == '\n')
 			line_number++;
-		}
-
-		// Ignore white space
-		if (StringUtilities::IsWhitespace(c))
-		{
-			if (word.empty())
-			{
-				Next();
-				continue;
-			}
-			else
-				return true;
-		}
-
-		// Check for termination condition
-		if (terminators && strchr(terminators, c))
-		{
-			return !word.empty();
-		}
-
-		word += c;
 		Next();
 	}
 
+	const size_t start = xml_index;
+	while (!AtEnd())
+	{
+		const char c = Look();
+		if (StringUtilities::IsWhitespace(c) || (terminators && strchr(terminators, c)))
+		{
+			word.assign(xml_source, start, xml_index - start);
+			return !word.empty();
+		}
+		Next();
+	}
 	return false;
 }
 
 bool BaseXMLParser::FindString(const char* string, String& data, bool escape_brackets)
 {
 	const char first_char = string[0];
+	const size_t start = xml_index;
 	bool in_brackets = false;
 	bool in_string = false;
 	char previous = 0;
@@ -443,7 +436,7 @@ bool BaseXMLParser::FindString(const char* string, String& data, bool escape_bra
 			line_number++;
 		}
 
-		if (escape_brackets)
+		if (escape_brackets && (in_brackets || c == '{' || c == '}'))
 		{
 			const char* error_str = XMLParseTools::ParseDataBrackets(in_brackets, in_string, c, previous);
 			if (error_str)
@@ -453,16 +446,22 @@ bool BaseXMLParser::FindString(const char* string, String& data, bool escape_bra
 			}
 		}
 
-		if (c == first_char && !in_brackets && PeekString(string))
+		if (c == first_char && !in_brackets)
 		{
-			return true;
+			const size_t end = xml_index;
+			if (PeekString(string))
+			{
+				if (end != start)
+					data.append(xml_source, start, end - start);
+				return true;
+			}
 		}
 
-		data += c;
 		previous = c;
 		Next();
 	}
 
+	data.append(xml_source, start, xml_index - start);
 	return false;
 }
 
