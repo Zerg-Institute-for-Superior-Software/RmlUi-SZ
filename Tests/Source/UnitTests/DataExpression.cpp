@@ -109,6 +109,15 @@ TEST_CASE("Data expressions")
 	CHECK(TestExpression("true || false ? true && 3==1+2 ? 'Absolutely!' : 'well..' : 'no'") == "Absolutely!");
 	CHECK(TestExpression(R"('It\'s a fit')") == R"(It's a fit)");
 	CHECK(TestExpression("2 * 2") == "4");
+
+	// A simple right operand can use L directly, even inside a larger expression
+	// whose outer operand or transform arguments must stay on the stack.
+	CHECK(TestExpression("10 - num_trolls - 2") == "7");
+	CHECK(TestExpression("100 - (20 + 3 * num_trolls)") == "77");
+	CHECK(TestExpression("(num_trolls > 0 ? 3 : 8) + num_trolls") == "4");
+	CHECK(TestExpression("2 * (num_trolls == 0 ? 1 + num_trolls : 6 - num_trolls)") == "10");
+	CHECK(TestExpression("'x' | concatenate('a' + color_name, num_trolls * 4)") == "x,acolor,4");
+
 	CHECK(TestExpression("50000 / 1500") == "33.333");
 	CHECK(TestExpression("5*1+2") == "7");
 	CHECK(TestExpression("5*(1+2)") == "15");

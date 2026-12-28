@@ -41,6 +41,7 @@ enum class Instruction {
 	// Assignment (register/stack) = Read (register R/L, instruction data D, or stack)
 	Push            = 'P',     //      S+ = R
 	Pop             = 'o',     //   <R/L> = S-  (D determines R/L)
+	MoveToL         = 'M',     //       L = R
 	Literal         = 'D',     //       R = D
 	Variable        = 'V',     //       R = DataModel.GetVariable(D)  (D is an index into the variable address list)
 	Add             = '+',     //       R = L + R
@@ -207,6 +208,20 @@ public:
 			return;
 		}
 		program_stack_size -= 1;
+
+		// A single operand load only writes R. Save the left operand in L directly
+		// instead of pushing it onto a temporary stack and popping it immediately.
+		if (destination == Register::L && program.size() >= 2)
+		{
+			Instruction& push = program[program.size() - 2].instruction;
+			const Instruction load = program.back().instruction;
+			if (push == Instruction::Push && (load == Instruction::Literal || load == Instruction::Variable))
+			{
+				push = Instruction::MoveToL;
+				return;
+			}
+		}
+
 		program.push_back(InstructionData{Instruction::Pop, Variant(int(destination))});
 	}
 	void Function(Instruction instruction, int num_arguments, String&& name)
@@ -982,6 +997,7 @@ private:
 			}
 		}
 		break;
+		case Instruction::MoveToL: L = std::move(R); break;
 		case Instruction::Literal:
 		{
 			R = data;
