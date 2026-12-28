@@ -14,6 +14,7 @@
 #include <Shell.h>
 #include <algorithm>
 #include <doctest.h>
+#include <ostream>
 
 using namespace Rml;
 
