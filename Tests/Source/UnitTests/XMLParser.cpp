@@ -120,6 +120,27 @@ class="a&amp;b">
 	CHECK(parser.text == "\n\nonetwo {{count < 2}}");
 }
 
+TEST_CASE("XMLParser.attribute_delimiters_and_case")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(<rml><body>
+		<DIV id = unquoted data-value=a=b enabled
+			title = 'one/two'><span data-value=x=y /></DiV>
+		<div id="next"></div></body></rml>)");
+	REQUIRE(document);
+	Element* div = document->GetElementById("unquoted");
+	REQUIRE(div);
+	CHECK(div->GetAttribute<String>("data-value", "") == "a=b");
+	CHECK(div->HasAttribute("enabled"));
+	CHECK(div->GetAttribute<String>("title", "") == "one/two");
+	REQUIRE(div->GetNumChildren() == 1);
+	CHECK(div->GetChild(0)->GetAttribute<String>("data-value", "") == "x=y");
+	REQUIRE(document->GetElementById("next"));
+	CHECK(document->GetElementById("next")->GetParentNode() == document);
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 TEST_CASE("XMLParser.escaping")
 {
 	Context* context = TestsShell::GetContext();

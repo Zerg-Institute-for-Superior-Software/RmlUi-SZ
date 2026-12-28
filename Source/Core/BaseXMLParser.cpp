@@ -2,7 +2,6 @@
 #include "../../Include/RmlUi/Core/Profiling.h"
 #include "../../Include/RmlUi/Core/Stream.h"
 #include "XMLParseTools.h"
-#include <string.h>
 
 namespace Rml {
 
@@ -187,7 +186,7 @@ bool BaseXMLParser::ReadOpenTag()
 	}
 
 	String tag_name;
-	if (!FindWord(tag_name, "/>"))
+	if (!FindWord(tag_name))
 		return false;
 
 	bool section_opened = false;
@@ -315,7 +314,7 @@ bool BaseXMLParser::ReadAttributes(XMLAttributes& attributes, bool& parse_raw_xm
 		String value;
 
 		// Get the attribute name
-		if (!FindWord(attribute, "=/>"))
+		if (!FindWord(attribute, true))
 		{
 			return false;
 		}
@@ -333,7 +332,7 @@ bool BaseXMLParser::ReadAttributes(XMLAttributes& attributes, bool& parse_raw_xm
 				if (!FindString("'", value))
 					return false;
 			}
-			else if (!FindWord(value, "/>"))
+			else if (!FindWord(value))
 			{
 				return false;
 			}
@@ -395,7 +394,7 @@ bool BaseXMLParser::ReadCDATA(const char* tag_terminator)
 	}
 }
 
-bool BaseXMLParser::FindWord(String& word, const char* terminators)
+bool BaseXMLParser::FindWord(String& word, bool attribute_name)
 {
 	while (!AtEnd() && StringUtilities::IsWhitespace(Look()))
 	{
@@ -408,7 +407,7 @@ bool BaseXMLParser::FindWord(String& word, const char* terminators)
 	while (!AtEnd())
 	{
 		const char c = Look();
-		if (StringUtilities::IsWhitespace(c) || (terminators && strchr(terminators, c)))
+		if (StringUtilities::IsWhitespace(c) || c == '/' || c == '>' || c == '\0' || (attribute_name && c == '='))
 		{
 			word.assign(xml_source, start, xml_index - start);
 			return !word.empty();
@@ -467,52 +466,27 @@ bool BaseXMLParser::FindString(const char* string, String& data, bool escape_bra
 
 bool BaseXMLParser::PeekString(const char* string, bool consume)
 {
-	const size_t start_index = xml_index;
-	const int start_line = line_number;
-	bool success = true;
-	int i = 0;
-	while (string[i])
+	// Only commit the cursor and line count on a successful, consuming match.
+	size_t pos = xml_index;
+	int line = line_number;
+	while (pos < xml_source.size() && StringUtilities::IsWhitespace(xml_source[pos]))
 	{
-		if (AtEnd())
-		{
-			success = false;
-			break;
-		}
-
-		const char c = Look();
-
-		// Count line numbers
-		if (c == '\n')
-		{
-			line_number++;
-		}
-
-		// Seek past all the whitespace if we haven't hit the initial character yet.
-		if (i == 0 && StringUtilities::IsWhitespace(c))
-		{
-			Next();
-		}
-		else
-		{
-			if (c != string[i])
-			{
-				success = false;
-				break;
-			}
-
-			i++;
-			Next();
-		}
+		if (xml_source[pos++] == '\n')
+			line++;
 	}
 
-	// Set the index to the start index unless we are consuming.
-	if (!consume || !success)
+	for (; *string; ++string)
 	{
-		xml_index = start_index;
-		line_number = start_line;
+		if (pos == xml_source.size() || xml_source[pos++] != *string)
+			return false;
 	}
 
-	return success;
+	if (consume)
+	{
+		xml_index = pos;
+		line_number = line;
+	}
+	return true;
 }
 
 } // namespace Rml

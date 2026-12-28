@@ -321,15 +321,13 @@ ElementDocument* Context::LoadDocument(Stream* stream)
 ElementDocument* Context::LoadDocumentFromMemory(const String& string, const String& source_url)
 {
 	// Open the stream based on the string contents.
-	auto stream = MakeUnique<StreamMemory>(reinterpret_cast<const byte*>(string.c_str()), string.size());
+	StreamMemory stream(reinterpret_cast<const byte*>(string.c_str()), string.size());
 
 	String url_safe_path = (source_url.empty() ? DocumentHeader::document_from_memory_source : StringUtilities::Replace(source_url, ':', '|'));
-	stream->SetSourceURL(url_safe_path);
+	stream.SetSourceURL(url_safe_path);
 
 	// Load the document from the stream.
-	ElementDocument* document = LoadDocument(stream.get());
-
-	return document;
+	return LoadDocument(&stream);
 }
 
 void Context::UnloadDocument(ElementDocument* _document)

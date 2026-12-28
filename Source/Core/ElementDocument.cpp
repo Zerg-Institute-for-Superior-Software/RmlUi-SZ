@@ -216,18 +216,16 @@ void ElementDocument::ProcessHeader(const DocumentHeader* document_header)
 		if (rcss.is_inline)
 		{
 			auto inline_sheet = MakeShared<StyleSheetContainer>();
-			auto stream = MakeUnique<StreamMemory>((const byte*)rcss.content.c_str(), rcss.content.size());
-			stream->SetSourceURL(rcss.path);
+			StreamMemory stream((const byte*)rcss.content.c_str(), rcss.content.size());
+			stream.SetSourceURL(rcss.path);
 
-			if (inline_sheet->LoadStyleSheetContainer(stream.get(), rcss.line))
+			if (inline_sheet->LoadStyleSheetContainer(&stream, rcss.line))
 			{
 				if (new_style_sheet)
 					new_style_sheet->MergeStyleSheetContainer(*inline_sheet);
 				else
 					new_style_sheet = std::move(inline_sheet);
 			}
-
-			stream.reset();
 		}
 		else
 		{

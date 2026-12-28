@@ -77,8 +77,8 @@ private:
 
 	// Reads from the stream until a complete word is found.
 	// @param[out] word Word thats been found
-	// @param[in] terminators List of characters that terminate the search
-	bool FindWord(String& word, const char* terminators = nullptr);
+	// Attribute names also stop at '=', which is allowed in an unquoted value.
+	bool FindWord(String& word, bool attribute_name = false);
 	// Reads from the stream until the given character set is found. All
 	// intervening characters will be returned in data.
 	bool FindString(const char* string, String& data, bool escape_brackets = false);
