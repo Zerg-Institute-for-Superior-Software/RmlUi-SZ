@@ -272,7 +272,9 @@ public:
 	bool Parse(const String& name, const String& value) override
 	{
 		RMLUI_ASSERT(properties);
-		return specification.ParsePropertyDeclaration(*properties, name, value);
+		// A custom property is valid in a rule body, but cannot serve as a media feature.
+		const PropertyDefinition* definition = specification.GetProperty(name);
+		return definition && specification.ParsePropertyDeclaration(*properties, definition->GetId(), value);
 	}
 };
 
@@ -588,29 +590,6 @@ bool StyleSheetParser::ParseMediaFeatureMap(const String& rules, PropertyDiction
 
 		switch (character)
 		{
-		case ' ':
-		{
-			if (state == Global)
-			{
-				current_string = StringUtilities::StripWhitespace(StringUtilities::ToLower(std::move(current_string)));
-
-				if (current_string == "not")
-				{
-					// we can only ever see one "not" on the entire global query.
-					if (modifier != MediaQueryModifier::None)
-					{
-						Log::Message(Log::LT_WARNING, "Unexpected '%s' in @media query list at %s:%d.", current_string.c_str(),
-							stream_file_name.c_str(), line_number);
-						return false;
-					}
-
-					modifier = MediaQueryModifier::Not;
-					current_string.clear();
-				}
-			}
-
-			break;
-		}
 		case '(':
 		{
 			if (state != Global)
@@ -621,8 +600,18 @@ bool StyleSheetParser::ParseMediaFeatureMap(const String& rules, PropertyDiction
 
 			current_string = StringUtilities::StripWhitespace(StringUtilities::ToLower(std::move(current_string)));
 
-			// allow an empty string to pass through only if we had just parsed a modifier.
-			if (current_string != "and" && (!properties.Empty() || !current_string.empty()))
+			if (properties.Empty())
+			{
+				if (current_string == "not")
+					modifier = MediaQueryModifier::Not;
+				else if (!current_string.empty())
+				{
+					Log::Message(Log::LT_WARNING, "Unexpected '%s' in @media query list at %s:%d.", current_string.c_str(), stream_file_name.c_str(),
+						line_number);
+					return false;
+				}
+			}
+			else if (current_string != "and")
 			{
 				Log::Message(Log::LT_WARNING, "Unexpected '%s' in @media query list at %s:%d. Expected 'and'.", current_string.c_str(),
 					stream_file_name.c_str(), line_number);
@@ -644,8 +633,11 @@ bool StyleSheetParser::ParseMediaFeatureMap(const String& rules, PropertyDiction
 			current_string = StringUtilities::StripWhitespace(current_string);
 
 			if (!style_sheet_property_parsers->media_query.Parse(name, current_string))
+			{
 				Log::Message(Log::LT_WARNING, "Syntax error parsing media-query property declaration '%s: %s;' in %s: %d.", name.c_str(),
 					current_string.c_str(), stream_file_name.c_str(), line_number);
+				return false;
+			}
 
 			current_string.clear();
 			state = Global;
@@ -678,9 +670,10 @@ bool StyleSheetParser::ParseMediaFeatureMap(const String& rules, PropertyDiction
 		}
 	}
 
-	if (properties.Empty())
+	if (properties.Empty() || state != Global || !StringUtilities::StripWhitespace(current_string).empty())
 	{
-		Log::Message(Log::LT_WARNING, "Media query list parsing yielded no properties at %s:%d.", stream_file_name.c_str(), line_number);
+		Log::Message(Log::LT_WARNING, "Incomplete @media query at %s:%d.", stream_file_name.c_str(), line_number);
+		return false;
 	}
 
 	return true;
@@ -783,7 +776,8 @@ bool StyleSheetParser::Parse(MediaBlockList& style_sheets, Stream* _stream, int 
 						current_block = {PropertyDictionary{}, UniquePtr<StyleSheet>(new StyleSheet()), MediaQueryModifier::None};
 					}
 
-					const String at_rule_identifier = StringUtilities::StripWhitespace(pre_token_str.substr(0, pre_token_str.find(' ')));
+					const String at_rule_identifier =
+						StringUtilities::StripWhitespace(pre_token_str.substr(0, pre_token_str.find_first_of(" \t\r\n(")));
 					at_rule_name = StringUtilities::StripWhitespace(pre_token_str.substr(at_rule_identifier.size()));
 
 					if (at_rule_identifier == "keyframes")
@@ -837,6 +831,14 @@ bool StyleSheetParser::Parse(MediaBlockList& style_sheets, Stream* _stream, int 
 					}
 					else if (at_rule_identifier == "media")
 					{
+						if (inside_media_block)
+						{
+							Log::Message(Log::LT_WARNING, "Ignoring nested @media block at %s:%d.", stream_file_name.c_str(), line_number);
+							SkipBlock();
+							state = State::Global;
+							break;
+						}
+
 						// complete the current "global" block if present and start a new block
 						if (current_block.stylesheet)
 						{
@@ -849,7 +851,13 @@ bool StyleSheetParser::Parse(MediaBlockList& style_sheets, Stream* _stream, int 
 						// parse media query list into block
 						PropertyDictionary feature_map;
 						MediaQueryModifier modifier;
-						ParseMediaFeatureMap(at_rule_name, feature_map, modifier);
+						if (!ParseMediaFeatureMap(at_rule_name, feature_map, modifier))
+						{
+							// Never apply a partial or empty feature map as an unconditional rule.
+							SkipBlock();
+							state = State::Global;
+							break;
+						}
 						current_block = {std::move(feature_map), UniquePtr<StyleSheet>(new StyleSheet()), modifier};
 
 						inside_media_block = true;
@@ -1198,6 +1206,33 @@ StyleSheetNode* StyleSheetParser::ImportProperties(StyleSheetNode* node, const S
 	return leaf_node;
 }
 
+void StyleSheetParser::SkipBlock()
+{
+	size_t depth = 1;
+	char quote = 0;
+	bool escaped = false;
+	char c;
+	while (depth && ReadCharacter(c, !quote && !escaped))
+	{
+		++parse_buffer_pos;
+		if (escaped)
+			escaped = false;
+		else if (c == '\\')
+			escaped = true;
+		else if (quote)
+		{
+			if (c == quote)
+				quote = 0;
+		}
+		else if (c == '"' || c == '\'')
+			quote = c;
+		else if (c == '{')
+			++depth;
+		else if (c == '}')
+			--depth;
+	}
+}
+
 char StyleSheetParser::FindAnyToken(String& buffer, const char* tokens)
 {
 	buffer.clear();
@@ -1219,7 +1254,7 @@ char StyleSheetParser::FindAnyToken(String& buffer, const char* tokens)
 	return 0;
 }
 
-bool StyleSheetParser::ReadCharacter(char& buffer)
+bool StyleSheetParser::ReadCharacter(char& buffer, bool skip_comments)
 {
 	bool comment = false;
 
@@ -1251,7 +1286,7 @@ bool StyleSheetParser::ReadCharacter(char& buffer)
 			else
 			{
 				// Check for an opening comment
-				if (parse_buffer[parse_buffer_pos] == '/')
+				if (skip_comments && parse_buffer[parse_buffer_pos] == '/')
 				{
 					parse_buffer_pos++;
 					if (parse_buffer_pos >= parse_buffer.size())

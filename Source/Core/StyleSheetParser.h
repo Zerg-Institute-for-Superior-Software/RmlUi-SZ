@@ -73,6 +73,9 @@ private:
 	/// @param[out] modifier Media query modifier.
 	bool ParseMediaFeatureMap(const String& rules, PropertyDictionary& properties, MediaQueryModifier& modifier);
 
+	/// Skip a rejected block after its opening brace, including any nested rules.
+	void SkipBlock();
+
 	/// Attempts to find one of the given character tokens in the active stream.
 	/// If it's found, buffer is filled with all content up until the token, cursor advances past the token.
 	/// @param[out] buffer The buffer that receives the content.
@@ -83,8 +86,9 @@ private:
 	/// Attempts to find the next character in the active stream.
 	/// If it's found, buffer is filled with the character
 	/// @param[out] buffer The buffer that receives the character, if read.
+	/// @param[in] skip_comments Set to false when reading quoted or escaped characters.
 	/// @return True if a character was read, false on end of stream.
-	bool ReadCharacter(char& buffer);
+	bool ReadCharacter(char& buffer, bool skip_comments = true);
 
 	/// Fill the internal parse buffer
 	bool FillBuffer();

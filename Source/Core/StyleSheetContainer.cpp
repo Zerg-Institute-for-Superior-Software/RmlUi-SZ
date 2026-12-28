@@ -7,6 +7,9 @@
 #include "../../Include/RmlUi/Core/Utilities.h"
 #include "ComputeProperty.h"
 #include "StyleSheetParser.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace Rml {
 
@@ -37,12 +40,10 @@ bool StyleSheetContainer::UpdateCompiledStyleSheet(const Context* context)
 	{
 		const MediaBlock& media_block = media_blocks[media_block_index];
 		bool all_match = true;
-		bool expected_match_value = media_block.modifier == MediaQueryModifier::Not ? false : true;
 
 		for (const auto& property : media_block.properties.GetProperties())
 		{
 			const MediaQueryId id = static_cast<MediaQueryId>(property.first);
-			Vector2i ratio;
 
 			switch (id)
 			{
@@ -71,20 +72,23 @@ bool StyleSheetContainer::UpdateCompiledStyleSheet(const Context* context)
 					all_match = false;
 				break;
 			case MediaQueryId::AspectRatio:
-				ratio = Vector2i(property.second.Get<Vector2f>());
-				if (vp_dimensions_i.x * ratio.y != vp_dimensions_i.y * ratio.x)
-					all_match = false;
-				break;
 			case MediaQueryId::MinAspectRatio:
-				ratio = Vector2i(property.second.Get<Vector2f>());
-				if (vp_dimensions_i.x * ratio.y < vp_dimensions_i.y * ratio.x)
-					all_match = false;
-				break;
 			case MediaQueryId::MaxAspectRatio:
-				ratio = Vector2i(property.second.Get<Vector2f>());
-				if (vp_dimensions_i.x * ratio.y > vp_dimensions_i.y * ratio.x)
-					all_match = false;
+			{
+				// Preserve fractional components and avoid overflow when scaling by the viewport dimensions.
+				const Vector2f ratio = property.second.Get<Vector2f>();
+				const double width = double(vp_dimensions_i.x) * ratio.y;
+				const double height = double(vp_dimensions_i.y) * ratio.x;
+				// Account for rounding of the two stored floats, e.g. 1.6/1 at 1600 by 1000.
+				const double tolerance = std::max(width, height) * std::numeric_limits<float>::epsilon();
+				if (id == MediaQueryId::AspectRatio)
+					all_match = (std::abs(width - height) <= tolerance);
+				else if (id == MediaQueryId::MinAspectRatio)
+					all_match = (width >= height - tolerance);
+				else
+					all_match = (width <= height + tolerance);
 				break;
+			}
 			case MediaQueryId::Resolution:
 				if (dp_ratio != property.second.Get<float>())
 					all_match = false;
@@ -112,11 +116,12 @@ bool StyleSheetContainer::UpdateCompiledStyleSheet(const Context* context)
 			case MediaQueryId::NumDefinedIds: break;
 			}
 
-			if (all_match != expected_match_value)
+			// The modifier negates the entire conjunction, regardless of feature iteration order.
+			if (!all_match)
 				break;
 		}
 
-		if (all_match == expected_match_value)
+		if (all_match != (media_block.modifier == MediaQueryModifier::Not))
 			new_active_media_block_indices.push_back(media_block_index);
 	}
 
