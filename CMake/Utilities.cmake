@@ -102,7 +102,10 @@ function(set_common_target_options target)
 	set_target_properties(${target} PROPERTIES C_EXTENSIONS OFF CXX_EXTENSIONS OFF)
 
 	if(RMLUI_COMPILER_OPTIONS)
-		if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+		if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+			# Forward GNU-style flags directly. clang-cl interprets -Wall as /Wall (-Weverything).
+			target_compile_options(${target} PRIVATE /clang:-Wall /clang:-Wextra /clang:-pedantic)
+		elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR CMAKE_CXX_COMPILER_ID MATCHES "GNU")
 			target_compile_options(${target} PRIVATE -Wall -Wextra -pedantic)
 		elseif(MSVC)
 			target_compile_options(${target} PRIVATE /W4 /w44062 /permissive-)
