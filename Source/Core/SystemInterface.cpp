@@ -69,10 +69,8 @@ void SystemInterface::JoinPath(String& translated_path, const String& document_p
 		return;
 	}
 
-	// If the path is a Windows-style absolute path, return it directly.
-	size_t drive_pos = path.find(':');
-	size_t slash_pos = Math::Min(path.find('/'), path.find('\\'));
-	if (drive_pos != String::npos && drive_pos < slash_pos)
+	// A drive or protocol makes the path absolute. A colon in a query does not.
+	if (path.find(':') < path.find_first_of("/\\?"))
 	{
 		translated_path = path;
 		return;
@@ -80,17 +78,19 @@ void SystemInterface::JoinPath(String& translated_path, const String& document_p
 
 	using StringUtilities::Replace;
 
-	// Strip off the referencing document name.
-	translated_path = document_path;
-	translated_path = Replace(translated_path, '\\', '/');
-	size_t file_start = translated_path.rfind('/');
-	if (file_start != String::npos)
-		translated_path.resize(file_start + 1);
+	// Only the document path determines the base directory. Query values may contain other URLs.
+	String base = Replace(document_path.substr(0, document_path.find('?')), '\\', '/');
+	const size_t scheme = base.find("://");
+	const size_t last_slash = base.rfind('/');
+	if (scheme != String::npos && last_slash == scheme + 2)
+		base += '/';
+	else if (last_slash != String::npos)
+		base.resize(last_slash + 1);
 	else
-		translated_path.clear();
+		base.clear();
 
-	// Append the paths and send through URL to removing any '..'.
-	URL url(Replace(translated_path, ':', '|') + Replace(path, '\\', '/'));
+	// Preserve the virtual file root and drive markers while resolving relative path components.
+	URL url(Replace(std::move(base), ':', '|') + Replace(path, '\\', '/'));
 	translated_path = Replace(url.GetPathedFileName(), '|', ':');
 }
 

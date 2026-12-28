@@ -63,6 +63,12 @@ TEST_CASE("url.normalize")
 	CHECK(Normalize("data/gui/images/../../blue.png") == "data/blue.png");
 
 	CHECK(Normalize("file://data/blue.png") == "file://data/blue.png");
+	CHECK(Normalize("file:///data/../blue.png") == "file:///blue.png");
+	CHECK(Normalize("file://C:/data/../blue.png") == "file://C:/blue.png");
+	CHECK(Normalize("https://example.com/../data/./blue.png") == "https://example.com/data/blue.png");
+	CHECK(Normalize("../../data/../blue.png") == "../../blue.png");
+	CHECK(Normalize("/../data/../blue.png") == "/../blue.png");
+	CHECK(Normalize("x../data/.../../blue.png") == "x../data/blue.png");
 
 	/*** These ones are supported now, but we may want to revise them later ***/
 
@@ -72,41 +78,29 @@ TEST_CASE("url.normalize")
 	CHECK(Normalize("/") == "/");
 	CHECK(Normalize("/../") == "/../");
 
+	CHECK(Normalize("./data/blue.png") == "data/blue.png");
+	CHECK(Normalize("./data/../blue.png") == "blue.png");
+	CHECK(Normalize("/./data/blue.png") == "/data/blue.png");
+	CHECK(Normalize("/./data/../blue.png") == "/blue.png");
+	CHECK(Normalize("data/../../blue.png") == "../blue.png");
+	CHECK(Normalize("data/../../../blue.png") == "../../blue.png");
+	CHECK(Normalize("./data/../../blue.png") == "../blue.png");
+	CHECK(Normalize("./data/../../../blue.png") == "../../blue.png");
+
+	CHECK(Normalize("C:/data/blue.png") == "C:/data/blue.png");
+	CHECK(Normalize("C:/data/./blue.png") == "C:/data/blue.png");
+	CHECK(Normalize("C:/data./blue.png") == "C:/data./blue.png");
+	CHECK(Normalize("C:/data/../blue.png") == "C:/blue.png");
+	CHECK(Normalize(R"(C:\data\blue.png)") == "C:/data/blue.png");
+	CHECK(Normalize(R"(C:\data\.\blue.png)") == "C:/data/blue.png");
+	CHECK(Normalize(R"(C:\data.\blue.png)") == "C:/data./blue.png");
+	CHECK(Normalize(R"(C:\data\..\blue.png)") == "C:/blue.png");
+
 	/*** We may want to support these later. ***/
-
-	// CHECK(Normalize("./data/blue.png") == "data/blue.png");
-	// CHECK(Normalize("./data/../blue.png") == "blue.png");
-
-	// CHECK(Normalize("/./data/blue.png") == "/data/blue.png");
-	// CHECK(Normalize("/./data/../blue.png") == "/blue.png");
-
-	// CHECK(Normalize("data/../../blue.png") == "../blue.png");
-	// CHECK(Normalize("data/../../../blue.png") == "../../blue.png");
-	// CHECK(Normalize("./data/../../blue.png") == "../blue.png");
-	// CHECK(Normalize("./data/../../../blue.png") == "../../blue.png");
-
-	// CHECK(Normalize("data/gui/../../data/images/icons/blue.png") == "data/images/icons/blue.png");
 
 	// CHECK(Normalize("data//blue.png") == "data/blue.png");
 	// CHECK(Normalize("data//./blue.png") == "data/blue.png");
 	// CHECK(Normalize("data//../blue.png") == "blue.png");
-
-	// CHECK(Normalize("file://data/../blue.png") == "file://data/blue.png");
-	// CHECK(Normalize("file:///data/../blue.png") == "file:///blue.png");
-
-	// CHECK(Normalize("file://data/blue.png") == "file://data/blue.png");
-	// CHECK(Normalize("file://data/blue.png") == "file://data/blue.png");
-	// CHECK(Normalize("file://data/../blue.png") == "file://blue.png");
-
-	// CHECK(Normalize("C:/data/blue.png") == "C:/data/blue.png");
-	// CHECK(Normalize("C:/data/./blue.png") == "C:/data/blue.png");
-	// CHECK(Normalize("C:/data./blue.png") == "C:/data./blue.png");
-	// CHECK(Normalize("C:/data/../blue.png") == "C:/blue.png");
-
-	// CHECK(Normalize(R"(C:\data\blue.png)") == "C:/data/blue.png");
-	// CHECK(Normalize(R"(C:\data\.\blue.png)") == "C:/data/blue.png");
-	// CHECK(Normalize(R"(C:\data.\blue.png)") == "C:/data./blue.png");
-	// CHECK(Normalize(R"(C:\data\..\blue.png)") == "C:/blue.png");
 
 	Rml::SetSystemInterface(old_system_interface);
 }
@@ -134,6 +128,18 @@ TEST_CASE("url.join")
 
 	CHECK(JoinPath("file:///data/d.rml", "../blue.png") == "file:///blue.png");
 	CHECK(JoinPath("file:///data/d.rml", "img/../blue.png") == "file:///data/blue.png");
+	CHECK(JoinPath("file://C:/data/d.rml", "../../blue.png") == "file://C:/blue.png");
+	CHECK(JoinPath("data/gui/d.rml", "/assets/blue.png") == "assets/blue.png");
+	CHECK(JoinPath("data/gui/d.rml", "./../images/icons/blue.png") == "data/images/icons/blue.png");
+	CHECK(JoinPath("/d.rml", "./data/images/icons/blue.png") == "/data/images/icons/blue.png");
+	CHECK(JoinPath("/data/d.rml", "./images/icons/blue.png") == "/data/images/icons/blue.png");
+	CHECK(JoinPath("/data/d.rml", "./../images/icons/blue.png") == "/images/icons/blue.png");
+	CHECK(JoinPath("/data/d.rml", "./../../images/icons/blue.png") == "/../images/icons/blue.png");
+	CHECK(JoinPath(R"(C:\data\d.rml)", R"(../../blue.png)") == "C:/blue.png");
+	CHECK(JoinPath("data/d.rml?next=https://other.test/dir/", "blue.png") == "data/blue.png");
+	CHECK(JoinPath("data/d.rml", "blue.png?time=12:30") == "data/blue.png");
+	CHECK(JoinPath("https://example.com", "blue.png") == "https://example.com/blue.png");
+	CHECK(JoinPath("https://example.com/data/d.rml", "../../blue.png") == "https://example.com/blue.png");
 
 	/*** These ones are supported now, but we may want to revise them later ***/
 
@@ -149,12 +155,6 @@ TEST_CASE("url.join")
 	// CHECK(JoinPath("data/gui/d.rml", "/images/./icons/../../blue.png") == "/blue.png");
 	// CHECK(JoinPath("/data/gui/d.rml", "/../../images/icons/../blue.png") == "/../../images/blue.png");
 	// CHECK(JoinPath("/data/gui/d.rml", "/images/./icons/blue.png") == "/images/icons/blue.png");
-
-	// CHECK(JoinPath("data/gui/d.rml", "./../images/icons/blue.png") == "data/images/icons/blue.png");
-	// CHECK(JoinPath("/d.rml", "./data/images/icons/blue.png") == "/data/images/icons/blue.png");
-	// CHECK(JoinPath("/data/d.rml", "./images/icons/blue.png") == "/data/images/icons/blue.png");
-	// CHECK(JoinPath("/data/d.rml", "./../images/icons/blue.png") == "/images/icons/blue.png");
-	// CHECK(JoinPath("/data/d.rml", "./../../images/icons/blue.png") == "/../images/icons/blue.png");
 
 	// CHECK(JoinPath(R"(C:\data\d.rml)", R"(/blue.png)") == R"(/blue.png)");
 
@@ -189,12 +189,53 @@ TEST_CASE("url.join")
 
 	/*** Not sure about these, maybe report as invalid? ***/
 
-	// CHECK(JoinPath(R"(C:\data\d.rml)", R"(../../blue.png)") == R"(C:/blue.png)");
 	// CHECK(JoinPath(R"(C:\data\d.rml)", R"(/../blue.png)") == R"(/../blue.png)");
 	// CHECK(JoinPath(R"(C:\data\d.rml)", R"(/..\blue.png)") == R"(/../blue.png)");
 	// CHECK(JoinPath(R"(C:\data\d.rml)", R"(/../../blue.png)") == R"(/../../blue.png)");
 
 	Rml::SetSystemInterface(old_system_interface);
+}
+
+TEST_CASE("url.replace_components")
+{
+	URL url("https://user:pass@example.com:8080/dir/@name.png?tag=value");
+	CHECK(url.GetLogin() == "user");
+	CHECK(url.GetPassword() == "pass");
+	CHECK(url.GetHost() == "example.com");
+	CHECK(url.GetPort() == 8080);
+	CHECK(url.GetFileName() == "@name");
+
+	REQUIRE(url.SetURL("https://other.test?target=https://example.com/?a=b"));
+	CHECK(url.GetHost() == "other.test");
+	CHECK(url.GetLogin().empty());
+	CHECK(url.GetPassword().empty());
+	CHECK(url.GetPort() == -1);
+	CHECK(url.GetPathedFileName().empty());
+	REQUIRE(url.GetParameters().size() == 1);
+	CHECK(url.GetParameters().at("target") == "https://example.com/?a=b");
+
+	REQUIRE(url.SetURL("folder/../icon@2x.png?tag=a&tag=b&time=12:30"));
+	CHECK(url.GetHost().empty());
+	CHECK(url.GetProtocol() == "file");
+	CHECK(url.GetPort() == 0);
+	CHECK(url.GetURL() == "icon@2x.png?tag=a&tag=b&time=12:30");
+	CHECK(url.GetParameters().at("tag") == "b");
+	url.ClearParameters();
+	CHECK(url.GetURL() == "icon@2x.png");
+	CHECK(url.GetParameters().empty());
+	url.SetParameter("x", "1");
+	REQUIRE(url.SetURL(""));
+	CHECK(url.GetURL().empty());
+	CHECK(url.GetParameters().empty());
+	CHECK(url.GetPathedFileName().empty());
+
+	REQUIRE(url.SetURL("file:///data/../blue.png"));
+	url.SetParameter("size", "12");
+	CHECK(url.GetURL() == "file:///blue.png?size=12");
+	REQUIRE(url.SetURL("x://assets/icons/blue.png"));
+	CHECK(url.GetProtocol() == "x");
+	CHECK(url.GetHost() == "assets");
+	CHECK(url.GetPathedFileName() == "icons/blue.png");
 }
 
 TEST_CASE("url.malformed_query_and_percent_encoding")
@@ -206,6 +247,13 @@ TEST_CASE("url.malformed_query_and_percent_encoding")
 	CHECK(params.at("a") == "1");
 	CHECK(params.find("c") != params.end());
 	CHECK(params.at("c") == "A");
+	CHECK(params.at("b") == "%");
+
+	REQUIRE(url.SetURL("http://example.com/?a=%4&b=%zz%41&c=%00x%2b+%25"));
+	CHECK(params.at("a") == "%4");
+	CHECK(params.at("b") == "%zzA");
+	CHECK(params.at("c") == String("\0x+ %", 5));
+	CHECK(url.GetQueryString().find("c=%00x%2B%20%25") != String::npos);
 
 	// Non-ASCII bytes must encode without signed-char sign-extension corruption.
 	URL encoded;

@@ -1,6 +1,8 @@
 #include "../../Include/RmlUi/Core/URL.h"
 #include "../../Include/RmlUi/Core/Log.h"
 #include "../../Include/RmlUi/Core/StringUtilities.h"
+#include <algorithm>
+#include <charconv>
 #include <stdio.h>
 #include <string.h>
 
@@ -28,197 +30,189 @@ URL::URL(const char* _url)
 
 URL::~URL() {}
 
+static bool IsDrivePath(const String& input, size_t start)
+{
+	if (input.size() - start < 3 || input.compare(start + 2, 2, "//") == 0)
+		return false;
+	const char c = input[start];
+	return ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && (input[start + 1] == ':' || input[start + 1] == '|') &&
+		(input[start + 2] == '/' || input[start + 2] == '\\');
+}
+
+// Compact complete directory components in place. Unresolved parents must not cancel each other.
+static void NormalizeDirectory(String& path, bool rooted)
+{
+	if (path.find("./") == String::npos)
+		return;
+
+	size_t root = 0;
+	// StreamFile and JoinPath escape protocol and drive colons as pipes.
+	const size_t scheme = path.find("|//");
+	if (scheme != String::npos && scheme < path.find('/'))
+	{
+		root = scheme + 3;
+		if (path.compare(0, scheme, "file") != 0)
+		{
+			const size_t host_end = path.find('/', root);
+			if (host_end == String::npos)
+				return;
+			root = host_end + 1;
+			rooted = true;
+		}
+	}
+	while (root < path.size() && path[root] == '/')
+		++root;
+	if (IsDrivePath(path, root))
+	{
+		root += 3;
+		rooted = true;
+	}
+
+	size_t write = root;
+	for (size_t read = root; read < path.size();)
+	{
+		const size_t slash = path.find('/', read);
+		RMLUI_ASSERT(slash != String::npos);
+		const size_t next = slash + 1;
+		const size_t length = next - read;
+		if (length == 2 && path[read] == '.')
+		{
+			read = next;
+			continue;
+		}
+		if (length == 3 && path[read] == '.' && path[read + 1] == '.')
+		{
+			if (write > root)
+			{
+				size_t previous = write - 1;
+				while (previous > root && path[previous - 1] != '/')
+					--previous;
+				if (write - previous != 3 || path[previous] != '.' || path[previous + 1] != '.')
+				{
+					write = previous;
+					read = next;
+					continue;
+				}
+			}
+			else if (rooted)
+			{
+				read = next;
+				continue;
+			}
+		}
+
+		if (write != read)
+			memmove(path.data() + write, path.data() + read, length);
+		write += length;
+		read = next;
+	}
+	path.resize(write);
+}
+
 bool URL::SetURL(const String& _url)
 {
 	url_dirty = false;
 	url = _url;
-
-	// Make sure an Empty URL is completely Empty.
+	protocol.clear();
+	login.clear();
+	password.clear();
+	host.clear();
+	port = 0;
+	path.clear();
+	file_name.clear();
+	extension.clear();
+	parameters.clear();
 	if (url.empty())
-	{
-		protocol.clear();
-		login.clear();
-		password.clear();
-		host.clear();
-		port = 0;
-		path.clear();
-		file_name.clear();
-		extension.clear();
-
 		return true;
-	}
 
-	// Find the protocol. This consists of the string appearing before the
-	// '://' token (ie, file://, http://).
-	const char* host_begin = strchr(_url.c_str(), ':');
-	if (nullptr != host_begin)
+	// Bound authority and path parsing before inspecting any delimiters in query values.
+	const size_t query = url.find('?');
+	const size_t path_end = std::min(query, url.size());
+	const size_t colon = url.find_first_of(":/\\?");
+	const bool drive = IsDrivePath(url, 0);
+	const bool has_scheme = !drive && colon < path_end && url[colon] == ':';
+	size_t path_begin = 0;
+	if (has_scheme)
 	{
-		protocol = String(_url.c_str(), host_begin);
-		if (0 != strncmp(host_begin, "://", 3))
+		if (url.compare(colon, 3, "://") != 0)
 		{
-			char malformed_terminator[4] = {0, 0, 0, 0};
-			strncpy(malformed_terminator, host_begin, 3);
-			Log::Message(Log::LT_ERROR, "Malformed protocol identifier found in URL %s; expected %s://, found %s%s.\n", _url.c_str(),
-				protocol.c_str(), protocol.c_str(), malformed_terminator);
-
+			Log::Message(Log::LT_ERROR, "Malformed protocol identifier in URL. Expected '://'.");
 			return false;
 		}
-		host_begin += 3;
+
+		protocol = url.substr(0, colon);
+		port = -1;
+		size_t host_begin = colon + 3;
+		const size_t host_end = std::min(url.find('/', host_begin), path_end);
+		path_begin = host_end < path_end ? host_end + 1 : host_end;
+
+		const size_t at_symbol = url.find('@', host_begin);
+		if (at_symbol < host_end)
+		{
+			const size_t password_begin = std::min(url.find(':', host_begin), at_symbol);
+			login = url.substr(host_begin, password_begin - host_begin);
+			if (password_begin < at_symbol)
+				password = url.substr(password_begin + 1, at_symbol - password_begin - 1);
+			host_begin = at_symbol + 1;
+		}
+
+		const size_t port_begin = url.find(':', host_begin);
+		if (port_begin < host_end && !(protocol == DEFAULT_PROTOCOL && IsDrivePath(url, host_begin)))
+		{
+			const char* end = url.data() + host_end;
+			const auto result = std::from_chars(url.data() + port_begin + 1, end, port);
+			if (result.ec != std::errc() || result.ptr != end || port < 0 || port > 65535)
+			{
+				Log::Message(Log::LT_ERROR, "Malformed port number in URL.");
+				return false;
+			}
+			host = url.substr(host_begin, port_begin - host_begin);
+		}
+		else
+			host = url.substr(host_begin, host_end - host_begin);
 	}
 	else
 	{
 		protocol = DEFAULT_PROTOCOL;
-		host_begin = _url.c_str();
+		if (drive)
+			std::replace(url.begin(), url.begin() + path_end, '\\', '/');
 	}
 
-	// We only want to look for a host if a protocol was specified.
-	const char* path_begin;
-	if (host_begin != _url.c_str())
+	if (query != String::npos)
 	{
-		// Find the host. This is the string appearing after the protocol or after
-		// the username:password combination, and terminated either with a colon,
-		// if a port is specified, or a forward slash if there is no port.
-
-		// Check for a login pair
-		const char* at_symbol = strchr(host_begin, '@');
-		if (at_symbol)
-		{
-			String login_password;
-			login_password = String(host_begin, at_symbol);
-			host_begin = at_symbol + 1;
-
-			const char* password_ptr = strchr(login_password.c_str(), ':');
-			if (password_ptr)
-			{
-				login = String(login_password.c_str(), password_ptr);
-				password = String(password_ptr + 1);
-			}
-			else
-			{
-				login = login_password;
-			}
-		}
-
-		// Get the host portion
-		path_begin = strchr(host_begin, '/');
-		// Search for the colon in the host name, which will indicate a port.
-		const char* port_begin = strchr(host_begin, ':');
-		if (nullptr != port_begin && (nullptr == path_begin || port_begin < path_begin))
-		{
-			if (1 != sscanf(port_begin, ":%d", &port))
-			{
-				Log::Message(Log::LT_ERROR, "Malformed port number found in URL %s.\n", _url.c_str());
-				return false;
-			}
-
-			host = String(host_begin, port_begin);
-
-			// Don't continue if there is no path.
-			if (nullptr == path_begin)
-			{
-				return true;
-			}
-
-			// Increment the path string past the trailing slash.
-			++path_begin;
-		}
-		else
-		{
-			port = -1;
-
-			if (nullptr == path_begin)
-			{
-				host = host_begin;
-				return true;
-			}
-			else
-			{
-				// Assign the host name, then increment the path string past the
-				// trailing slash.
-				host = String(host_begin, path_begin);
-				++path_begin;
-			}
-		}
-	}
-	else
-	{
-		path_begin = _url.c_str();
-	}
-
-	// Check for parameters
-	String path_segment;
-	const char* parameters = strchr(path_begin, '?');
-	if (parameters)
-	{
-		// Pull the path segment out, so further processing doesn't read the parameters
-		path_segment = String(path_begin, parameters);
-		path_begin = path_segment.c_str();
-
-		// Loop through all parameters, loading them
 		StringList parameter_list;
-		StringUtilities::ExpandString(parameter_list, parameters + 1, '&');
-		for (size_t i = 0; i < parameter_list.size(); i++)
+		StringUtilities::ExpandString(parameter_list, url.substr(query + 1), '&');
+		for (const String& parameter : parameter_list)
 		{
-			// Split into key and value
-			StringList key_value;
-			StringUtilities::ExpandString(key_value, parameter_list[i], '=');
-			if (key_value.empty())
+			if (parameter.empty())
 				continue;
-
-			key_value[0] = UrlDecode(key_value[0]);
-			if (key_value.size() >= 2)
-				this->parameters[key_value[0]] = UrlDecode(key_value[1]);
-			else
-				this->parameters[key_value[0]] = "";
+			const size_t equals = parameter.find('=');
+			const String key = UrlDecode(parameter.substr(0, equals));
+			parameters[key] = equals == String::npos ? String() : UrlDecode(parameter.substr(equals + 1));
 		}
 	}
 
-	// Find the path. This is the string appearing after the host, terminated
-	// by the last forward slash.
-	const char* file_name_begin = strrchr(path_begin, '/');
-	if (nullptr == file_name_begin)
+	if (path_begin == path_end)
+		return true;
+
+	const size_t last_slash = url.rfind('/', path_end - 1);
+	const size_t name_begin = last_slash != String::npos && last_slash >= path_begin ? last_slash + 1 : path_begin;
+	const size_t dot = url.rfind('.', path_end - 1);
+	if (dot != String::npos && dot >= name_begin)
 	{
-		// No path!
-		file_name_begin = path_begin;
-		path = "";
+		file_name = url.substr(name_begin, dot - name_begin);
+		extension = url.substr(dot + 1, path_end - dot - 1);
 	}
 	else
-	{
-		// Copy the path including the trailing slash.
-		path = String(path_begin, ++file_name_begin);
+		file_name = url.substr(name_begin, path_end - name_begin);
 
-		// Normalise the path, stripping any ../'s from it
-		size_t parent_dir_pos = String::npos;
-		while ((parent_dir_pos = path.find("/../")) != String::npos && parent_dir_pos != 0)
-		{
-			// Find the start of the parent directory.
-			size_t parent_dir_start_pos = path.rfind('/', parent_dir_pos - 1);
-			if (parent_dir_start_pos == String::npos)
-				parent_dir_start_pos = 0;
-			else
-				parent_dir_start_pos += 1;
+	path = url.substr(path_begin, name_begin - path_begin);
+	if (path != "./" || name_begin != path_end)
+		NormalizeDirectory(path, has_scheme);
 
-			// Strip out the parent dir and the /..
-			path.erase(parent_dir_start_pos, parent_dir_pos - parent_dir_start_pos + 4);
-
-			// We've altered the URL, mark it dirty
-			url_dirty = true;
-		}
-	}
-
-	// Find the file name. This is the string after the trailing slash of the
-	// path, and just before the extension.
-	const char* extension_begin = strrchr(file_name_begin, '.');
-	if (nullptr == extension_begin)
-	{
-		file_name = file_name_begin;
-		extension = "";
-	}
-	else
-	{
-		file_name = String(file_name_begin, extension_begin);
-		extension = extension_begin + 1;
-	}
+	// Preserve the original authority and raw query, including parameter ordering and repeated keys.
+	if (path.size() != name_begin - path_begin)
+		url.replace(path_begin, name_begin - path_begin, path);
 
 	return true;
 }
@@ -366,6 +360,12 @@ void URL::SetParameters(const Parameters& _parameters)
 void URL::ClearParameters()
 {
 	parameters.clear();
+	if (!url_dirty)
+	{
+		const size_t query = url.find('?');
+		if (query != String::npos)
+			url.resize(query);
+	}
 }
 
 String URL::GetPathedFileName() const
@@ -416,10 +416,12 @@ bool URL::operator<(const URL& rhs) const
 
 void URL::ConstructURL() const
 {
+	// Both relative paths and explicit file URLs have protocol "file" and an empty host.
+	const bool explicit_file_root = protocol == DEFAULT_PROTOCOL && url.compare(0, 8, "file:///") == 0;
 	url = "";
 
 	// Append the protocol.
-	if (!protocol.empty() && !host.empty())
+	if (!protocol.empty() && (!host.empty() || explicit_file_root))
 	{
 		url = protocol;
 		url += "://";
@@ -484,60 +486,46 @@ void URL::ConstructURL() const
 
 String URL::UrlEncode(const String& value)
 {
+	static constexpr char hex[] = "0123456789ABCDEF";
 	String encoded;
-	constexpr size_t hex_buffer_size = 4;
-	char hex[hex_buffer_size] = {0, 0, 0, 0};
-
-	encoded.clear();
-
-	const char* value_c = value.c_str();
-	for (String::size_type i = 0; value_c[i]; i++)
+	encoded.reserve(value.size());
+	for (char c : value)
 	{
-		char c = value_c[i];
 		if (IsUnreservedChar(c))
 			encoded += c;
 		else
 		{
-			snprintf(hex, hex_buffer_size, "%%%02X", static_cast<unsigned char>(c));
-			encoded += hex;
+			const auto octet = static_cast<unsigned char>(c);
+			encoded += '%';
+			encoded += hex[octet >> 4];
+			encoded += hex[octet & 15];
 		}
 	}
-
 	return encoded;
 }
 
 String URL::UrlDecode(const String& value)
 {
 	String decoded;
-
-	decoded.clear();
-
-	const char* value_c = value.c_str();
-	String::size_type value_len = value.size();
-	for (String::size_type i = 0; i < value_len; i++)
+	decoded.reserve(value.size());
+	for (size_t i = 0; i < value.size(); i++)
 	{
-		char c = value_c[i];
-		if (c == '+')
+		const char c = value[i];
+		if (c == '%' && i + 2 < value.size())
 		{
-			decoded += ' ';
+			const char* digits = value.data() + i + 1;
+			unsigned int octet = 0;
+			const auto result = std::from_chars(digits, digits + 2, octet, 16);
+			if (result.ec == std::errc() && result.ptr == digits + 2)
+			{
+				decoded += char(octet);
+				i += 2;
+				continue;
+			}
 		}
-		else if (c == '%' && i + 1 < value_len)
-		{
-			char* endp = nullptr;
-			String t = value.substr(i + 1, 2);
-			unsigned long ch = strtoul(t.c_str(), &endp, 16);
-			if (endp != t.c_str() && *endp == '\0')
-				decoded += char(ch);
-			else
-				decoded += t;
-			i += t.size();
-		}
-		else
-		{
-			decoded += c;
-		}
+		// Leave malformed escapes intact so they cannot consume a following valid escape.
+		decoded += (c == '+' ? ' ' : c);
 	}
-
 	return decoded;
 }
 
