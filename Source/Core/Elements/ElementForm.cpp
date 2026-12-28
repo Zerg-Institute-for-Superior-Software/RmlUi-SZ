@@ -14,10 +14,7 @@ ElementForm::~ElementForm() {}
 void ElementForm::Submit(const String& name, const String& submit_value)
 {
 	Dictionary values;
-	if (name.empty())
-		values["submit"] = submit_value;
-	else
-		values[name] = submit_value;
+	values.emplace(name.empty() ? "submit" : name, submit_value);
 
 	ElementList form_controls;
 	ElementUtilities::GetElementsByTagName(form_controls, this, "input");

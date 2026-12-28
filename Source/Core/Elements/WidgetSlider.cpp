@@ -637,7 +637,7 @@ void WidgetSlider::SetValueInternal(float new_value, bool force_submit_change_ev
 	if (force_submit_change_event || value_changed)
 	{
 		Dictionary parameters;
-		parameters["value"] = value;
+		parameters.emplace("value", value);
 		// A listener can replace the input type, destroying this widget while the parent remains alive.
 		const auto observer = GetObserverPtr();
 		GetParent()->DispatchEvent(EventId::Change, parameters);

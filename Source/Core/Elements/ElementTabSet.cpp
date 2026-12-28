@@ -101,7 +101,7 @@ void ElementTabSet::SetActiveTab(int tab_index)
 		active_tab = tab_index;
 
 		Dictionary parameters;
-		parameters["tab_index"] = active_tab;
+		parameters.emplace("tab_index", active_tab);
 		DispatchEvent(EventId::Tabchange, parameters);
 	}
 }

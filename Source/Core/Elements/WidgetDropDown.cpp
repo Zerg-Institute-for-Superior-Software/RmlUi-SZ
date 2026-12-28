@@ -354,7 +354,7 @@ void WidgetDropDown::OnValueChange(const String& value)
 	value_changed_since_last_box_format = true;
 
 	Dictionary parameters;
-	parameters["value"] = value;
+	parameters.emplace("value", value);
 	parent_element->DispatchEvent(EventId::Change, parameters);
 }
 

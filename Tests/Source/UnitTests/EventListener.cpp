@@ -2,12 +2,38 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementTabSet.h>
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/EventListenerInstancer.h>
 #include <RmlUi/Core/Factory.h>
 #include <doctest.h>
 
 using namespace Rml;
+
+TEST_CASE("event_listener.tab_change_index")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(<rml><body><tabset id="tabs"/></body></rml>)");
+	REQUIRE(document);
+	auto* tabs = rmlui_dynamic_cast<ElementTabSet*>(document->GetElementById("tabs"));
+	REQUIRE(tabs);
+	tabs->SetTab(0, "First");
+	tabs->SetTab(1, "Second");
+
+	struct TabListener : EventListener {
+		int index = -1;
+		void ProcessEvent(Event& event) override { index = event.GetParameter("tab_index", -1); }
+	} listener;
+	tabs->AddEventListener(EventId::Tabchange, &listener);
+	tabs->SetActiveTab(1);
+	CHECK(listener.index == 1);
+	tabs->SetActiveTab(0);
+	CHECK(listener.index == 0);
+	tabs->RemoveEventListener(EventId::Tabchange, &listener);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
 
 static const String document_decorator_rml = R"(
 <rml>

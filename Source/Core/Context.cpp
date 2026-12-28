@@ -582,7 +582,7 @@ bool Context::ProcessTextInput(const String& string)
 	Element* target = (focus ? focus : root.get());
 
 	Dictionary parameters;
-	parameters["text"] = string;
+	parameters.emplace("text", string);
 
 	bool consumed = target->DispatchEvent(EventId::Textinput, parameters);
 

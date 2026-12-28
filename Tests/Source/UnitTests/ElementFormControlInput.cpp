@@ -4,11 +4,40 @@
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementForm.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/EventListener.h>
 #include <doctest.h>
 
 using namespace Rml;
+
+TEST_CASE("form.submit.parameters")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document =
+		context->LoadDocumentFromMemory(R"(<rml><body><form id="form"><input type="text" name="action" value="field"/></form></body></rml>)");
+	REQUIRE(document);
+	auto* form = rmlui_dynamic_cast<ElementForm*>(document->GetElementById("form"));
+	REQUIRE(form);
+
+	struct SubmitListener : EventListener {
+		Dictionary values;
+		void ProcessEvent(Event& event) override { values = event.GetParameters(); }
+	} listener;
+
+	form->AddEventListener(EventId::Submit, &listener);
+	form->Submit("", "save");
+	CHECK(Get<String>(listener.values, "submit", "") == "save");
+	CHECK(Get<String>(listener.values, "action", "") == "field");
+
+	form->Submit("action", "save");
+	CHECK(GetIf(listener.values, "submit") == nullptr);
+	CHECK(Get<String>(listener.values, "action", "") == "save, field");
+	form->RemoveEventListener(EventId::Submit, &listener);
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
 
 TEST_CASE("form.input.text.no_font")
 {
@@ -354,7 +383,11 @@ TEST_CASE("form.input.range.interaction_lifetime")
 	SUBCASE("A change callback can disable a repeating arrow after a delayed update")
 	{
 		struct DisableOnChange : EventListener {
-			void ProcessEvent(Event& event) override { event.GetCurrentElement()->SetAttribute("disabled", ""); }
+			void ProcessEvent(Event& event) override
+			{
+				CHECK(event.GetParameter("value", -1.f) == 12.f);
+				event.GetCurrentElement()->SetAttribute("disabled", "");
+			}
 		} listener;
 		increment->DispatchEvent(EventId::Mousedown, mouse);
 		range->AddEventListener(EventId::Change, &listener);
