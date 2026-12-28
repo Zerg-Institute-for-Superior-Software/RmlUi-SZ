@@ -43,6 +43,11 @@
 
 namespace Rml {
 
+#if defined(RMLUI_PLATFORM_WIN32) && !defined(RMLUI_STATIC_LIB)
+// DLL consumers such as the Lua proxies also need operators that the core never calls.
+template class ObserverPtr<Element>;
+#endif
+
 // Determines how many levels up in the hierarchy the OnChildAdd and OnChildRemove are called (starting at the child itself)
 static constexpr int ChildNotifyLevels = 2;
 
