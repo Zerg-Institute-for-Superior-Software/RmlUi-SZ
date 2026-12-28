@@ -202,6 +202,17 @@ ElementStyle::SubstitutionResult ElementStyle::SubstituteVariableOnce(const Prop
 		return SubstitutionResult::NoVariablesFound;
 
 	String var_name = StringUtilities::StripWhitespace(StringView{value, begin + 4, end_name - begin - 4});
+	const auto [custom_property, property_element] = GetSpecifiedCustomProperty(sources, var_name);
+	const bool valid_property = (custom_property && property_element);
+
+	// A literal replacing the entire expression needs neither a cycle entry nor substring concatenation.
+	if (begin == 0 && end_parenthesis + 1 == value.size() && cycle_chain.empty() && valid_property && custom_property->unit == Unit::STRING)
+	{
+		variable_dependencies.insert(std::move(var_name));
+		result = custom_property->Get<String>();
+		return SubstitutionResult::Substituted;
+	}
+
 	const bool cycle_detected = (!cycle_chain.insert(var_name).second);
 	if (cycle_detected)
 	{
@@ -217,8 +228,6 @@ ElementStyle::SubstitutionResult ElementStyle::SubstituteVariableOnce(const Prop
 		return SubstitutionResult::Substituted;
 	};
 
-	const auto [custom_property, property_element] = GetSpecifiedCustomProperty(sources, var_name);
-	const bool valid_property = (custom_property && property_element);
 	if (!valid_property && has_fallback)
 	{
 		return SubstituteResult(StringUtilities::StripWhitespace(StringView{value, end_name + 1, end_parenthesis - end_name - 1}));
@@ -962,7 +971,9 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
 
 	// We're a bit conservative here and recompute shorthand substitutions also if any variables have been dirtied at
 	// all. @performance We could be more strict and only recompute shorthands if any variables they *use* have been dirtied.
-	if (!dirty_variables.empty() || !dirty_var_shorthands.empty())
+	if (!dirty_var_shorthands.empty() ||
+		(!dirty_variables.empty() &&
+			(!inline_properties.GetVarShorthands().empty() || (definition && !definition->GetProperties().GetVarShorthands().empty()))))
 	{
 		ExpandVarShorthands(expanded_shorthands, GetPropertySources(), GetDirtyPropertiesRef());
 	}

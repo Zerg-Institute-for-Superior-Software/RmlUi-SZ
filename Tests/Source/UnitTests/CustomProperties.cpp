@@ -105,6 +105,42 @@ TEST_CASE("custom_properties.invalid_substitution")
 	TestsShell::ShutdownShell();
 }
 
+TEST_CASE("custom_properties.literal_and_nested_updates")
+{
+	Context* context = TestsShell::GetContext();
+	ElementDocument* document = context->LoadDocumentFromMemory(R"(
+		<rml><head><style>
+			body { --ink: #f00; --fill: #00f; }
+			div { color: var( --ink ); background-color: var(--fill, #fff); }
+		</style></head><body><div id="a"/><div id="b" style="--ink: #0f0;"/></body></rml>)");
+	REQUIRE(document);
+	document->Show();
+	Element* a = document->GetElementById("a");
+	Element* b = document->GetElementById("b");
+	REQUIRE(a);
+	REQUIRE(b);
+	auto check = [&](Colourb ink, Colourb fill) {
+		context->Update();
+		CHECK(a->GetComputedValues().color() == ink);
+		CHECK(b->GetComputedValues().color() == Colourb(0, 255, 0, 255));
+		CHECK(a->GetComputedValues().background_color() == fill);
+		CHECK(b->GetComputedValues().background_color() == fill);
+	};
+
+	check({255, 0, 0, 255}, {0, 0, 255, 255});
+	document->SetProperty("--ink", "var(--fill)");
+	document->SetProperty("--fill", "#ff0");
+	check({255, 255, 0, 255}, {255, 255, 0, 255});
+	document->SetProperty("--fill", "#000");
+	check({0, 0, 0, 255}, {0, 0, 0, 255});
+	document->SetProperty("--ink", "#fff");
+	document->RemoveProperty("--fill");
+	check({255, 255, 255, 255}, {0, 0, 255, 255});
+
+	document->Close();
+	TestsShell::ShutdownShell();
+}
+
 TEST_CASE("custom_properties.inheritance_change_variable")
 {
 	static const String rml = R"(

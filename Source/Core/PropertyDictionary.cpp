@@ -44,6 +44,9 @@ bool PropertyDictionary::RemoveCustomProperty(const String& name)
 
 const Property* PropertyDictionary::GetCustomProperty(const String& name) const
 {
+	if (custom_properties.empty())
+		return nullptr;
+
 	auto it = custom_properties.find(name);
 	if (it == custom_properties.end())
 		return nullptr;
