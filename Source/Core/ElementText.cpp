@@ -410,15 +410,25 @@ bool ElementText::GenerateLine(String& line, int& line_length, float& line_width
 					const char* const token_end = next_token_begin;
 					const bool trim_next_token = line.empty() && trim_whitespace_prefix;
 
+					// A plain word has the same source and output byte offsets. Measure its UTF-8
+					// prefixes directly, keeping the full token intact until the break is known.
+					const size_t source_size = size_t(token_end - token_begin);
+					const bool plain_word = text_transform_property == TextTransform::None && !StringUtilities::IsWhitespace(*token_begin) &&
+						token.size() == source_size && token.compare(0, source_size, token_begin, source_size) == 0;
 					const char* last_measured_end = nullptr;
 					int last_measured_width = 0;
 					auto BuildAndMeasure = [&](const char* probe_string_end) {
-						token.clear();
-						next_token_begin = token_begin;
-						BuildToken(token, next_token_begin, probe_string_end, trim_next_token, collapse_white_space, break_at_endline,
-							text_transform_property, decode_escape_characters);
+						if (!plain_word)
+						{
+							token.clear();
+							next_token_begin = token_begin;
+							BuildToken(token, next_token_begin, probe_string_end, trim_next_token, collapse_white_space, break_at_endline,
+								text_transform_property, decode_escape_characters);
+						}
+						const StringView prefix = plain_word ? StringView(token_begin, probe_string_end) : StringView(token);
 						last_measured_end = probe_string_end;
-						last_measured_width = font_engine_interface->GetStringWidth(font_face_handle, token, text_shaping_context, previous_codepoint);
+						last_measured_width =
+							font_engine_interface->GetStringWidth(font_face_handle, prefix, text_shaping_context, previous_codepoint);
 						return last_measured_width;
 					};
 
@@ -486,6 +496,11 @@ bool ElementText::GenerateLine(String& line, int& line_length, float& line_width
 					else
 						token_width = BuildAndMeasure(fits_until);
 
+					if (plain_word)
+					{
+						token.resize(size_t(fits_until - token_begin));
+						next_token_begin = fits_until;
+					}
 					if (next_token_begin != string_end)
 						break_line = true;
 				}
@@ -820,6 +835,16 @@ static bool BuildToken(String& token, const char*& token_begin, const char* stri
 
 	// Check what the first character of the token is; all we need to know is if it is white-space or not.
 	bool parsing_white_space = StringUtilities::IsWhitespace(*token_begin);
+
+	// Append a run of plain text in one go. Leave the first delimiter or escape
+	// for the normal whitespace and entity handling below.
+	if (!parsing_white_space && text_transformation == Style::TextTransform::None)
+	{
+		const char* start = token_begin;
+		while (token_begin != string_end && !StringUtilities::IsWhitespace(*token_begin) && !(decode_escape_characters && *token_begin == '&'))
+			++token_begin;
+		token.append(start, token_begin);
+	}
 
 	// Loop through the string from the token's beginning until we find an end to the token. This can occur in various
 	// places, depending on the white-space processing;

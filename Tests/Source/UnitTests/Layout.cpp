@@ -354,9 +354,16 @@ TEST_CASE("Layout.WordBreak.AsciiAndMultibyteUtf8")
 	</style>
 </head>
 <body>
-	<div id="ascii_word" class="narrow_word">)" + long_ascii + R"(</div>
-	<div id="ascii_all" class="narrow_all">prefix )" + long_ascii + R"(</div>
-	<div id="utf8_box" class="tiny_utf8">)" + multibyte_token + R"(</div>
+	<div id="ascii_word" class="narrow_word">)" +
+		long_ascii + R"(</div>
+	<div id="ascii_all" class="narrow_all">prefix )" +
+		long_ascii + R"(</div>
+	<div id="collapsed" class="narrow_word">    )" +
+		long_ascii + R"(</div>
+	<div id="uppercase" class="narrow_word" style="text-transform: uppercase;">)" +
+		long_ascii + R"(</div>
+	<div id="utf8_box" class="tiny_utf8">)" +
+		multibyte_token + R"(</div>
 </body>
 </rml>
 )";
@@ -384,6 +391,16 @@ TEST_CASE("Layout.WordBreak.AsciiAndMultibyteUtf8")
 	{
 		const auto [joined, num_lines] = CollectLinesText(document->GetElementById("ascii_all"));
 		CHECK(joined == String("prefix ") + long_ascii);
+		CHECK(num_lines > 20);
+	}
+	{
+		const auto [joined, num_lines] = CollectLinesText(document->GetElementById("collapsed"));
+		CHECK(joined == long_ascii);
+		CHECK(num_lines > 20);
+	}
+	{
+		const auto [joined, num_lines] = CollectLinesText(document->GetElementById("uppercase"));
+		CHECK(joined == String(long_ascii.size(), 'M'));
 		CHECK(num_lines > 20);
 	}
 	{
